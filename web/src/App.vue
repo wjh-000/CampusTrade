@@ -2,6 +2,8 @@
 import { ref, onMounted, onUnmounted, reactive, watch } from 'vue'
 import {
   Bell,
+  Heart,
+  MessagesSquare,
   ClipboardList,
   Search,
   Store,
@@ -16,11 +18,15 @@ import Modal from './Modal.vue'
 import Market from './Market.vue'
 import Editor from './Editor.vue'
 import Board from './Board.vue'
+import ChatPanel from './ChatPanel.vue'
+import { useChat } from './useChat'
 
 const view = ref('market')
 const headings: Record<string, string> = {
   orders: '我的订单',
+  favorites: '我的收藏',
   notices: '消息中心',
+  chats: '消息中心',
   mine: '我的发布',
   admin: '管理工作台',
 }
@@ -31,6 +37,16 @@ const revision = ref(0)
 type PublicConfig = { demo: boolean; expireMinutes: number }
 const config = ref<PublicConfig>()
 const unread = ref(0)
+const chatCount = ref(0)
+const selected = ref<number>()
+const { signal, online } = useChat()
+let counterVersion = 0
+watch(signal, refreshCount)
+
+function chat(id: number) {
+  go('chats')
+  selected.value = id
+}
 const busy = ref(false)
 const credentials = reactive({ username: '', password: '', nickname: '', campus: '' })
 let timer: number
@@ -44,6 +60,7 @@ function go(target: string) {
     return
   }
   if (target !== 'market') submitted.value = query.value = ''
+  if (target !== 'chats' || view.value !== 'chats') selected.value = undefined
   view.value = target
   revision.value++
   window.scrollTo(0, 0)
@@ -104,12 +121,20 @@ async function logout() {
 async function refreshCount() {
   const id = user.value?.id
   if (!id) return
-  const count = await api<number>('/notices/unread')
-  if (id === user.value?.id) unread.value = count
+  const version = ++counterVersion
+  const [count, chats] = await Promise.all([
+    api<number>('/notices/unread'),
+    api<number>('/chats/unread'),
+  ])
+  if (id === user.value?.id && version === counterVersion) {
+    unread.value = count
+    chatCount.value = chats
+  }
 }
 watch(user, (value) => {
   if (!value) {
-    unread.value = 0
+    unread.value = chatCount.value = 0
+    selected.value = undefined
     view.value = 'market'
     modal.value = ''
     revision.value++
@@ -129,7 +154,9 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <header>
     <div class="wrap topbar">
-      <button class="brand" @click="home"><img src="/mark.svg" alt="" />Campus<span>Trade</span></button>
+      <button class="brand" @click="home">
+        <img src="/mark.svg" alt="" />Campus<span>Trade</span>
+      </button>
       <form role="search" class="search" @submit.prevent="search">
         <Search /><input
           v-model="query"
@@ -144,11 +171,17 @@ onUnmounted(() => clearInterval(timer))
       </form>
       <nav>
         <button :class="{ current: view === 'market' }" @click="home"><Store />市集</button>
+        <button :class="{ current: view === 'favorites' }" @click="go('favorites')">
+          <Heart />收藏
+        </button>
         <button :class="{ current: view === 'orders' }" @click="go('orders')">
           <ClipboardList />订单
         </button>
-        <button :class="{ current: view === 'notices' }" @click="go('notices')">
-          <Bell />消息<b v-if="unread">{{ unread }}</b>
+        <button
+          :class="{ current: view === 'notices' || view === 'chats' }"
+          @click="go(chatCount ? 'chats' : 'notices')"
+        >
+          <Bell />消息<b v-if="unread + chatCount">{{ unread + chatCount }}</b>
         </button>
         <button v-if="user?.roleName === 'ADMIN'" @click="go('admin')"><ShieldCheck />管理</button>
         <button class="account" @click="openAccount">
@@ -171,20 +204,46 @@ onUnmounted(() => clearInterval(timer))
     </section>
     <div v-if="view !== 'market' || submitted" class="page-head row between">
       <h1>{{ headings[view] || '搜索结果 · ' + submitted }}</h1>
-      <button v-if="view === 'mine'" class="primary" @click="go('publish')"><Plus />发布闲置</button>
+      <button v-if="view === 'mine'" class="primary" @click="go('publish')">
+        <Plus />发布闲置
+      </button>
       <button v-else class="soft" @click="go(view)"><RefreshCw />刷新</button>
     </div>
+    <div class="row tabs section" v-if="view === 'notices' || view === 'chats'">
+      <button :class="{ active: view === 'notices' }" @click="go('notices')">
+        <Bell />交易通知 {{ unread || '' }}
+      </button>
+      <button :class="{ active: view === 'chats' }" @click="go('chats')">
+        <MessagesSquare />私信 {{ chatCount || '' }}
+      </button>
+    </div>
     <Market
-      v-if="view === 'market' || view === 'mine'"
+      v-if="view === 'market' || view === 'mine' || view === 'favorites'"
       :key="revision"
       :mode="view"
       :expire-minutes="config?.expireMinutes"
       :q="submitted"
       @go="go"
+      @chat="chat"
       @login="openAccount"
       @changed="refreshCount"
     />
-    <Board v-else :key="revision" :view="view" @changed="refreshCount" />
+    <ChatPanel
+      v-else-if="view === 'chats'"
+      :key="revision"
+      v-model:selected="selected"
+      :signal="signal"
+      :online="online"
+      @changed="refreshCount"
+    />
+    <Board
+      v-else
+      :key="view === 'orders' ? 'orders' : revision"
+      :refresh="revision"
+      :view="view"
+      @changed="refreshCount"
+      @chat="chat"
+    />
   </main>
   <footer class="wrap row between">
     <span>CampusTrade · 校园二手交易平台</span>
@@ -203,7 +262,9 @@ onUnmounted(() => clearInterval(timer))
   />
   <Modal
     v-else-if="modal"
-    :title="modal === 'profile' ? '个人信息' : modal === 'login' ? '登录 CampusTrade' : '注册新账号'"
+    :title="
+      modal === 'profile' ? '个人信息' : modal === 'login' ? '登录 CampusTrade' : '注册新账号'
+    "
     @close="modal = ''"
   >
     <form class="stack" @submit.prevent="authenticate()">

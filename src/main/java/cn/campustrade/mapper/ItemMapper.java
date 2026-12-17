@@ -3,10 +3,35 @@ package cn.campustrade.mapper;
 import cn.campustrade.model.Item;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.*;
+import java.util.*;
+import java.util.stream.Collectors;
 
 public interface ItemMapper extends BaseMapper<Item> {
     @Select("SELECT * FROM item WHERE id=#{id} FOR UPDATE")
     Item lock(long id);
+
+    record Image(long itemId, String imageId) {}
+
+    @Select("""
+        <script>
+        SELECT item_id,image_id FROM item_image WHERE item_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY item_id,position_no
+        </script>
+        """)
+    List<Image> gallery(@Param("ids") Set<Long> ids);
+
+    default void attachImages(List<Item> rows) {
+        if (rows.isEmpty()) return;
+        var byId = rows.stream().collect(Collectors.toMap(i -> i.id, i -> i));
+        for (var image : gallery(byId.keySet())) byId.get(image.itemId).gallery.add(image.imageId);
+    }
+
+    @Delete("DELETE FROM item_image WHERE item_id=#{id}")
+    void clearImages(long id);
+
+    @Insert("INSERT INTO item_image(item_id,position_no,image_id) VALUES(#{id},#{position},#{image})")
+    void addImage(long id, int position, String image);
 
     // 价格、上架状态和库存一起判断。以受影响行数决定是否抢到，避免先查再扣。
     @Update("""

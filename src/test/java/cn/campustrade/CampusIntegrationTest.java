@@ -113,7 +113,7 @@ class CampusIntegrationTest {
 
     private Form form(int stock, Integer version) {
         return new Form("测试相机", "带镜头", Category.DIGITAL, Quality.GOOD, "东门",
-                "0", new BigDecimal("19.90"), stock, version);
+                "0", new BigDecimal("19.90"), stock, version, null);
     }
 
     private OrderService.Checkout request() {

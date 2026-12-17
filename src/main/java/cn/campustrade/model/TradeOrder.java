@@ -21,4 +21,7 @@ public class TradeOrder {
     public Long createdAt;
     public Long updatedAt;
     public Long expiresAt;
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public Meeting meeting;
 }

@@ -652,7 +652,7 @@ summary {
     gap: 16px;
   }
 }
-@media (max-width: 870px) {
+@media (max-width: 1000px) {
   .topbar {
     flex-wrap: wrap;
     padding: 14px 0;
@@ -662,6 +662,8 @@ summary {
     width: 100%;
     order: 3;
   }
+}
+@media (max-width: 870px) {
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -849,5 +851,30 @@ summary {
   }
   .copy .between .muted {
     display: none;
+  }
+}
+
+.order-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 540px) {
+  nav {
+    order: 3;
+    width: 100%;
+    justify-content: space-around;
+  }
+  nav button:first-child {
+    display: inline-flex;
+  }
+  .topbar .search {
+    order: 2;
+    height: 38px;
+  }
+  .topbar .brand {
+    margin: auto;
+  }
+  .order-actions {
+    gap: 6px;
   }
 }

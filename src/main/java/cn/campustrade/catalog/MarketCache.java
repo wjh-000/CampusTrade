@@ -42,7 +42,9 @@ public class MarketCache {
     public Item detail(long id) {
         return load(key(id), new TypeReference<>() {}, 300, () -> {
             var item = items.selectById(id);
-            return item != null && "ACTIVE".equals(item.status) ? item : null;
+            if (item == null || !"ACTIVE".equals(item.status)) return null;
+            items.attachImages(List.of(item));
+            return item;
         });
     }
 

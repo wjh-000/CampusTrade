@@ -36,8 +36,10 @@ public class TradeController {
 
     private final OrderService service;
     private final NoticeMapper notices;
+    private final MeetingService meetings;
 
-    public TradeController(OrderService service, NoticeMapper notices) {
+    public TradeController(OrderService service, NoticeMapper notices, MeetingService meetings) {
+        this.meetings = meetings;
         this.service = service;
         this.notices = notices;
     }
@@ -52,7 +54,23 @@ public class TradeController {
     public Api<Api.Page<TradeOrder>> list(@AuthenticationPrincipal Account user,
             @RequestParam(defaultValue="false") boolean selling, @RequestParam(defaultValue="1") int page,
             @RequestParam(defaultValue="10") int size) {
-        return Api.ok(service.list(user.id, selling, page, size));
+        var result = service.list(user.id, selling, page, size);
+        meetings.attach(result.rows());
+        return Api.ok(result);
+    }
+
+    @Operation(summary = "提议或改约面交时间与地点，首次 version 为 0，之后传当前版本，meetAt 为毫秒时间戳")
+    @PutMapping("/orders/{id}/meeting")
+    public Api<Meeting> propose(@AuthenticationPrincipal Account user, @PathVariable long id,
+                                @Valid @RequestBody MeetingService.Proposal proposal) {
+        return Api.ok(meetings.propose(user.id, id, proposal));
+    }
+
+    @Operation(summary = "另一方确认当前版本的面交预约，不会自动确认收货")
+    @PatchMapping("/orders/{id}/meeting")
+    public Api<Meeting> confirm(@AuthenticationPrincipal Account user, @PathVariable long id,
+                                @RequestParam int version) {
+        return Api.ok(meetings.confirm(user.id, id, version));
     }
 
     @OrderChangeResponses

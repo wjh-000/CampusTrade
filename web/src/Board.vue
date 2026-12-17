@@ -1,14 +1,25 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { Bell, Inbox } from 'lucide-vue-next'
-import { api, date, states, money, toast, type Order, type Account, type Notice, type Page } from './api'
+import {
+  api,
+  date,
+  states,
+  money,
+  toast,
+  type Order,
+  type Account,
+  type Notice,
+  type Page,
+} from './api'
 import Market from './Market.vue'
 import Pager from './Pager.vue'
 import Cover from './Cover.vue'
 import Modal from './Modal.vue'
+import MeetingPanel from './MeetingPanel.vue'
 
-const { view } = defineProps<{ view: string }>()
-const emit = defineEmits<{ changed: [] }>()
+const { view, refresh } = defineProps<{ view: string; refresh: number }>()
+const emit = defineEmits<{ changed: []; chat: [number] }>()
 const admin = view === 'admin'
 const tabs = admin ? ['用户管理', '商品管理', '订单管理'] : ['我买到的', '我卖出的']
 const tab = ref(0)
@@ -47,6 +58,10 @@ async function load(n = 1) {
     if (id === revision) loading.value = false
   }
 }
+async function contact(id: number) {
+  const room = await api<{ id: number }>('/chats/orders/' + id, 'POST')
+  emit('chat', room.id)
+}
 function ask(path: string, label: string, method = 'POST') {
   pending.value = { path, label, method }
 }
@@ -59,11 +74,19 @@ async function confirm() {
   emit('changed')
   toast('操作成功')
 }
+function refreshOrders() {
+  load(page.value)
+  emit('changed')
+}
 async function read(id?: number) {
   await api('/notices/read' + (id ? '?id=' + id : ''), 'PATCH')
   emit('changed')
   load(page.value)
 }
+watch(
+  () => refresh,
+  () => load(page.value),
+)
 onMounted(() => load())
 </script>
 <template>
@@ -135,12 +158,13 @@ onMounted(() => load())
           >
           <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
           <small
-            >面交 · {{ o.location }}
+            >{{ o.meeting ? '原定地点' : '面交' }} · {{ o.location }}
             {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
           >
         </div>
         <span class="status">{{ states[o.status] }}</span>
-        <div class="row" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
+        <div class="row order-actions" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
+          <button v-if="!admin" class="link" @click="contact(o.id)">联系对方</button>
           <button
             class="soft"
             @click="
@@ -167,6 +191,11 @@ onMounted(() => load())
             确认收货
           </button>
         </div>
+        <MeetingPanel
+          v-if="!admin && o.status === 'ACCEPTED'"
+          :order="o"
+          @changed="refreshOrders"
+        />
       </div>
     </div>
     <Pager :total="total" :page="page" :size="10" @change="load" />

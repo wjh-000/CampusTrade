@@ -1,0 +1,2774 @@
+diff --git a/scripts/phase-one.cjs b/scripts/phase-one.cjs
+new file mode 100644
+index 0000000..7350ec7
+--- /dev/null
++++ b/scripts/phase-one.cjs
+@@ -0,0 +1,146 @@
++// 仅在全新本地演示库运行。会新增商品、私信及订单，最后确认收货。
++const { chromium } = require('playwright-core')
++const assert = require('node:assert/strict')
++const path = require('node:path')
++const port = Number(process.argv[2])
++assert(Number.isInteger(port) && port > 0 && port < 65536, '请指定隔离演示库端口')
++const base = 'http://127.0.0.1:' + port
++const button = (p, name) => p.getByRole('button', { name, exact: true })
++const byText = (p, name) => p.getByText(name, { exact: true })
++const waitText = (p, text) => p.getByText(text).first().waitFor()
++const title = '联调 · 校园器材包'
++const errors = []
++let refreshes = 0
++
++async function login(browser, role, width) {
++  const p = await browser.newPage({ viewport: { width, height: 900 } })
++  p.setDefaultTimeout(7000)
++  p.on('pageerror', (e) => errors.push(e.message))
++  p.on('response', (r) => {
++    if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname)
++  })
++  p.on('websocket', (ws) =>
++    ws.on('framereceived', (e) => {
++      if (e.payload === 'sync') refreshes++
++    }),
++  )
++  await p.goto(base)
++  await p.locator('.account').click()
++  await button(p, role).click()
++  await p.locator('nav .account i').waitFor()
++  return p
++}
++
++async function checkWidth(p) {
++  assert(
++    await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
++    '页面横向溢出',
++  )
++}
++
++async function main() {
++  const browser = await chromium.launch({
++    channel: process.env.CT_BROWSER || 'msedge',
++    headless: true,
++  })
++  try {
++    const s = await login(browser, '卖家', 1250)
++    await button(s, '发布闲置').click()
++    await s.getByLabel('商品名称').fill(title)
++    await s.getByLabel('售价（元）').fill('56')
++    await s.getByLabel('面交地点').fill('东门')
++    await s.getByLabel('商品描述').fill('有两张照片，支持当面验货。')
++    const picture = path.resolve(__dirname, '../web/public/catalog.png')
++    await s.locator('input[type=file]').setInputFiles([picture, picture])
++    await button(s, '设为封面').click()
++    await button(s, '确认发布').click()
++    await waitText(s, title)
++    const b = await login(browser, '买家', 390)
++    await checkWidth(b)
++    await b.locator('.product').filter({ hasText: title }).click()
++    await button(b, '下一张').click()
++    await waitText(b, '2 / 2')
++    await button(b.locator('dialog'), '收藏').click()
++    await button(b, '已收藏').waitFor()
++    await button(b, '关闭').click()
++    await s.locator('article').filter({ hasText: title }).getByText('编辑').click()
++    await s.getByLabel('售价（元）').fill('45')
++    await button(s, '保存修改').click()
++    await waitText(s, '已保存')
++    await b.locator('nav').getByText('消息').click()
++    await waitText(b, '收藏降价')
++    await button(b, '收藏').click()
++    await b.locator('.product').filter({ hasText: title }).click()
++    await waitText(b, '1 / 2')
++    console.log('PASS upload, cover, carousel, favorites, discount')
++    await button(b, '私聊卖家').click()
++    await waitText(b, '已连接')
++    await b.getByLabel('私信内容').fill('周五面交方便吗')
++    await button(b, '发送').click()
++    await waitText(b.locator('.messages'), '周五面交方便吗')
++    await s.locator('nav b').waitFor()
++    await s.locator('nav').getByText('消息').click()
++    await s.locator('.thread').filter({ hasText: title }).click()
++    await waitText(s.locator('.messages'), '周五面交方便吗')
++    await s.getByLabel('私信内容').fill('可以，下午三点见')
++    await button(s, '发送').click()
++    await waitText(b.locator('.messages'), '可以，下午三点见')
++    await waitText(s.locator('.messages'), / 已读/)
++    assert(refreshes > 0)
++    await checkWidth(b)
++    console.log('PASS WebSocket refresh, unread, private reply, read receipt')
++    await b.locator('nav .account').click()
++    await button(b, '退出登录').click()
++    await b.locator('nav .account').getByText('登录').waitFor()
++    await s.getByLabel('私信内容').fill('记得带学生卡')
++    await button(s, '发送').click()
++    await waitText(s.locator('.messages'), '记得带学生卡')
++    await b.locator('nav .account').click()
++    await button(b, '买家').click()
++    await b.locator('nav b').waitFor()
++    await b.locator('nav').getByText('消息').click()
++    await b.locator('.thread').filter({ hasText: '记得带学生卡' }).click()
++    await waitText(b.locator('.messages'), '记得带学生卡')
++    console.log('PASS offline delivery and login recovery')
++    await button(b, '收藏').click()
++    await b.locator('.product').filter({ hasText: title }).click()
++    await b.getByRole('button', { name: /确认下单/ }).click()
++    await waitText(b, '待接单')
++    await button(b, '联系对方').click()
++    await waitText(b.locator('.messages'), '可以，下午三点见')
++    await button(b, '订单').click()
++    await button(s, '订单').click()
++    await button(s, '我卖出的').click()
++    await button(s, '接单').click()
++    await button(s, '确认').click()
++    await button(s, '预约面交').click()
++    await s.getByLabel('面交地点').fill('图书馆北门')
++    await button(s, '发送预约').click()
++    await waitText(s, '等待对方确认')
++    await button(b, '刷新').click()
++    await button(b, '确认预约').click()
++    await waitText(b, '面交已约定')
++    await button(b, '改约').click()
++    await b.getByLabel('面交地点').fill('图书馆南门')
++    await button(b, '发送改约请求').click()
++    await waitText(b, '等待对方确认')
++    await button(s, '刷新').click()
++    await waitText(s, '图书馆南门')
++    await button(s, '确认预约').click()
++    await waitText(s, '面交已约定')
++    await button(b, '刷新').click()
++    await waitText(b, '面交已约定')
++    await checkWidth(b)
++    await button(b, '确认收货').click()
++    await button(b, '确认').click()
++    await byText(b, '已完成').waitFor()
++    assert.deepEqual(errors, [])
++    console.log('PASS appointment, reschedule, confirmation, checkout, 390px + 1250px')
++  } finally {
++    await browser.close()
++  }
++}
++main().catch((e) => {
++  console.error(e, errors)
++  process.exitCode = 1
++})
+diff --git a/src/main/java/cn/campustrade/catalog/CatalogService.java b/src/main/java/cn/campustrade/catalog/CatalogService.java
+index ef8a1be..305a16b 100644
+--- a/src/main/java/cn/campustrade/catalog/CatalogService.java
++++ b/src/main/java/cn/campustrade/catalog/CatalogService.java
+@@ -9,6 +9,7 @@ import jakarta.validation.constraints.*;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ import java.math.BigDecimal;
++import java.util.*;
+ 
+ @Service
+ public class CatalogService {
+@@ -18,19 +19,24 @@ public class CatalogService {
+     public enum Quality { NEW, LIKE_NEW, GOOD, USED }
+     public enum Sort { NEWEST, LOW, HIGH, HOT }
+ 
++    private static final String IMAGE_ID = "([0-9]|1[01]|[a-f0-9-]{36})";
++
+     public record Form(@NotBlank @Size(max=64) String title,
+                        @NotBlank @Size(max=600) String description,
+                        @NotNull Category category, @NotNull Quality quality,
+                        @NotBlank @Size(max=48) String location,
+-                       @NotNull @Pattern(regexp="([0-9]|1[01]|[a-f0-9-]{36})") String cover,
++                       @NotNull @Pattern(regexp=IMAGE_ID) String cover,
+                        @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal price,
+-                       @NotNull @Min(0) @Max(9999) Integer stock, Integer version) {}
++                       @NotNull @Min(0) @Max(9999) Integer stock, Integer version,
++                       @Size(max=5) List<@NotNull @Pattern(regexp=IMAGE_ID) String> gallery) {}
+ 
+     private final ItemMapper items;
+     private final PhotoMapper photos;
+     private final MarketCache cache;
++    private final FavoriteMapper favorites;
+ 
+-    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache) {
++    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites) {
++        this.favorites = favorites;
+         this.items = items;
+         this.photos = photos;
+         this.cache = cache;
+@@ -57,7 +63,9 @@ public class CatalogService {
+                 case HOT -> where.orderByDesc("sales");
+                 case NEWEST -> { }
+             }
+-            return items.selectList(where.orderByDesc("id").last(limit));
++            var rows = items.selectList(where.orderByDesc("id").last(limit));
++            if (owner != null || admin) items.attachImages(rows);
++            return rows;
+         });
+     }
+ 
+@@ -89,19 +97,35 @@ public class CatalogService {
+             if (!item.version.equals(form.version)) throw Problem.conflict("库存或内容已变化，请刷新后编辑");
+             item.version++;
+         }
+-        if (form.cover.length() == 36 && !photos.exists(new QueryWrapper<Photo>()
+-                .eq("id", form.cover).eq("owner_id", owner))) throw Problem.bad("请使用自己上传的图片");
++        // 兼容只认识 cover 的旧客户端。省略 gallery 保留附图，显式 [] 才清空。
++        if (form.gallery != null) item.gallery = form.gallery;
++        else if (id != null) {
++            items.attachImages(List.of(item));
++            item.gallery.remove(form.cover);
++        }
++        validateImages(owner, form.cover, item.gallery);
+         item.title = form.title.strip();
+         item.description = form.description.strip();
+         item.category = form.category.name();
+         item.quality = form.quality.name();
+         item.location = form.location.strip();
++        BigDecimal previous = item.price;
+         item.price = form.price;
+         item.stock = form.stock;
+         item.cover = form.cover;
+         item.updatedAt = now;
+         if (id == null) items.insert(item);
+         else items.updateById(item);
++        if (id != null) items.clearImages(id);
++        for (int index = 0; index < item.gallery.size(); index++) {
++            items.addImage(item.id, index + 1, item.gallery.get(index));
++        }
++        if (previous != null && form.price.compareTo(previous) < 0
++                && "ACTIVE".equals(item.status) && item.stock > 0) {
++            // 价格与提醒一起提交，同价编辑、下架或无库存时都不打扰收藏者。
++            favorites.notifyDrop(item.id, "收藏降价 · " + item.title + "（#" + item.id + "）从 ¥"
++                    + previous.toPlainString() + " 降至 ¥" + form.price.toPlainString() + "，去收藏夹查看", now);
++        }
+         cache.evictOnCommit(item.id);
+         return item;
+     }
+@@ -117,6 +141,16 @@ public class CatalogService {
+         return item;
+     }
+ 
++    private void validateImages(long owner, String cover, List<String> gallery) {
++        var all = new HashSet<>(gallery);
++        if (!all.add(cover) || all.size() != gallery.size() + 1) throw Problem.bad("商品图片不能重复");
++        var uploaded = all.stream().filter(id -> id.length() == 36).toList();
++        if (!uploaded.isEmpty() && photos.selectCount(new QueryWrapper<Photo>()
++                .eq("owner_id", owner).in("id", uploaded)) != uploaded.size()) {
++            throw Problem.bad("请使用自己上传的图片");
++        }
++    }
++
+     private Item owned(long actor, long id, boolean admin) {
+         var item = items.lock(id);
+         if (item == null) throw Problem.missing();
+diff --git a/src/main/java/cn/campustrade/catalog/FavoriteController.java b/src/main/java/cn/campustrade/catalog/FavoriteController.java
+new file mode 100644
+index 0000000..e9bdaff
+--- /dev/null
++++ b/src/main/java/cn/campustrade/catalog/FavoriteController.java
+@@ -0,0 +1,58 @@
++package cn.campustrade.catalog;
++
++import cn.campustrade.common.*;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.Account;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import org.springframework.security.core.annotation.AuthenticationPrincipal;
++import org.springframework.transaction.annotation.Transactional;
++import org.springframework.web.bind.annotation.*;
++
++@Tag(name = "06 我的收藏")
++@RestController
++@RequestMapping("/api/favorites")
++public class FavoriteController {
++    private final ItemMapper items;
++    private final FavoriteMapper favorites;
++
++    public FavoriteController(ItemMapper items, FavoriteMapper favorites) {
++        this.items = items;
++        this.favorites = favorites;
++    }
++
++    @Operation(summary = "按收藏时间倒序查看，已下架的商品只显示占位")
++    @GetMapping
++    public Api<Api.Page<FavoriteMapper.Row>> list(@AuthenticationPrincipal Account user,
++             @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="8") int size) {
++        return Api.ok(Api.page(page, size, () -> favorites.count(user.id),
++                limit -> favorites.list(user.id, size, (page - 1) * size)));
++    }
++
++    @Operation(summary = "查看本人是否已收藏")
++    @GetMapping("/{id}")
++    public Api<Boolean> contains(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        return Api.ok(favorites.contains(user.id, id));
++    }
++
++    @Operation(summary = "收藏并订阅降价提醒，重复请求不增加记录")
++    @Transactional
++    @PutMapping("/{id}")
++    public Api<Boolean> save(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        // 与改价共用商品行锁，收藏和降价有明确的先后顺序。
++        var item = items.lock(id);
++        if (item == null || !"ACTIVE".equals(item.status)) throw Problem.missing();
++        if (item.sellerId.equals(user.id)) throw Problem.bad("不能收藏自己的商品");
++        if (!favorites.contains(user.id, id)) favorites.add(user.id, id);
++        return Api.ok(true);
++    }
++
++    @Operation(summary = "移出收藏，同时取消之后的降价提醒")
++    @Transactional
++    @DeleteMapping("/{id}")
++    public Api<Boolean> remove(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        items.lock(id);
++        favorites.remove(user.id, id);
++        return Api.ok(false);
++    }
++}
+diff --git a/src/main/java/cn/campustrade/catalog/MarketCache.java b/src/main/java/cn/campustrade/catalog/MarketCache.java
+index db31fbf..2cc83ca 100644
+--- a/src/main/java/cn/campustrade/catalog/MarketCache.java
++++ b/src/main/java/cn/campustrade/catalog/MarketCache.java
+@@ -42,7 +42,9 @@ public class MarketCache {
+     public Item detail(long id) {
+         return load(key(id), new TypeReference<>() {}, 300, () -> {
+             var item = items.selectById(id);
+-            return item != null && "ACTIVE".equals(item.status) ? item : null;
++            if (item == null || !"ACTIVE".equals(item.status)) return null;
++            items.attachImages(List.of(item));
++            return item;
+         });
+     }
+ 
+diff --git a/src/main/java/cn/campustrade/catalog/PhotoController.java b/src/main/java/cn/campustrade/catalog/PhotoController.java
+index d14afa1..e6da004 100644
+--- a/src/main/java/cn/campustrade/catalog/PhotoController.java
++++ b/src/main/java/cn/campustrade/catalog/PhotoController.java
+@@ -9,6 +9,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
+ import org.springframework.web.bind.annotation.*;
+ import org.springframework.web.multipart.MultipartFile;
+ import javax.imageio.ImageIO;
++import java.awt.RenderingHints;
++import java.awt.image.BufferedImage;
+ import java.io.*;
+ import java.util.UUID;
+ 
+@@ -36,7 +38,7 @@ public class PhotoController {
+                 String type = reader.getFormatName().toLowerCase(java.util.Locale.ROOT);
+                 if (!type.equals("jpeg") && !type.equals("png")) throw Problem.bad("仅支持 JPEG、PNG");
+                 if ((long) reader.getWidth(0) * reader.getHeight(0) > 12_000_000) throw Problem.bad("图片像素过大");
+-                if (!ImageIO.write(reader.read(0), type, output) || output.size() > 5_000_000) {
++                if (!ImageIO.write(resize(reader.read(0)), type, output) || output.size() > 5_000_000) {
+                     throw Problem.bad("请压缩图片后重试");
+                 }
+                 photo.content = output.toByteArray();
+@@ -51,6 +53,24 @@ public class PhotoController {
+         return Api.ok(photo.id);
+     }
+ 
++    // 限制长边，保留宽高比和透明通道。小图不放大，避免额外模糊。
++    static BufferedImage resize(BufferedImage source) {
++        int edge = Math.max(source.getWidth(), source.getHeight());
++        if (edge <= 1600) return source;
++        int width = Math.max(1, Math.round(source.getWidth() * (1600f / edge)));
++        int height = Math.max(1, Math.round(source.getHeight() * (1600f / edge)));
++        var scaled = new BufferedImage(width, height, source.getColorModel().hasAlpha()
++                ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
++        var graphics = scaled.createGraphics();
++        try {
++            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
++            graphics.drawImage(source, 0, 0, width, height, null);
++        } finally {
++            graphics.dispose();
++        }
++        return scaled;
++    }
++
+     @GetMapping("/{id}")
+     public ResponseEntity<byte[]> photo(@PathVariable String id) {
+         var photo = photos.selectById(id);
+diff --git a/src/main/java/cn/campustrade/chat/ChatController.java b/src/main/java/cn/campustrade/chat/ChatController.java
+new file mode 100644
+index 0000000..ad4e600
+--- /dev/null
++++ b/src/main/java/cn/campustrade/chat/ChatController.java
+@@ -0,0 +1,70 @@
++package cn.campustrade.chat;
++
++import cn.campustrade.common.Api;
++import cn.campustrade.mapper.ChatMapper;
++import cn.campustrade.mapper.ChatMapper.*;
++import cn.campustrade.model.Account;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import jakarta.validation.Valid;
++import org.springframework.security.core.annotation.AuthenticationPrincipal;
++import org.springframework.web.bind.annotation.*;
++
++@Tag(name = "07 商品私信")
++@RestController
++@RequestMapping("/api/chats")
++public class ChatController {
++    private final ChatService service;
++    private final ChatMapper chats;
++
++    public ChatController(ChatService service, ChatMapper chats) {
++        this.service = service;
++        this.chats = chats;
++    }
++
++    @Operation(summary = "从商品进入与卖家的会话")
++    @PostMapping
++    public Api<Summary> open(@AuthenticationPrincipal Account user, @RequestParam long itemId) {
++        return Api.ok(service.open(user.id, itemId));
++    }
++
++    @Operation(summary = "从进行中的订单联系对方，复用商品会话")
++    @PostMapping("/orders/{id}")
++    public Api<Summary> fromOrder(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        return Api.ok(service.fromOrder(user.id, id));
++    }
++
++    @Operation(summary = "本人已产生消息的会话，按最后一条消息倒序")
++    @GetMapping
++    public Api<Api.Page<Summary>> list(@AuthenticationPrincipal Account user,
++            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="10") int size) {
++        return Api.ok(Api.page(page, size, () -> chats.count(user.id),
++                limit -> chats.list(user.id, size, (page - 1) * size)));
++    }
++
++    @Operation(summary = "私信未读总数")
++    @GetMapping("/unread")
++    public Api<Long> unread(@AuthenticationPrincipal Account user) {
++        return Api.ok(chats.unread(user.id));
++    }
++
++    @Operation(summary = "阅读会话，传入最早消息编号 before 继续向前取 30 条")
++    @GetMapping("/{id}")
++    public Api<ChatService.History> history(@AuthenticationPrincipal Account user, @PathVariable long id,
++            @RequestParam(required=false) Long before) {
++        return Api.ok(service.history(user.id, id, before == null ? Long.MAX_VALUE : before));
++    }
++
++    @Operation(summary = "发送文字私信，网络重试应使用相同 requestId")
++    @PostMapping("/{id}")
++    public Api<Message> send(@AuthenticationPrincipal Account user, @PathVariable long id,
++            @RequestBody @Valid ChatService.Draft draft) {
++        return Api.ok(service.send(user.id, id, draft));
++    }
++
++    @Operation(summary = "将收到的私信标为已读，包含指定编号 through")
++    @PatchMapping("/{id}/read")
++    public Api<Integer> read(@AuthenticationPrincipal Account user, @PathVariable long id, @RequestParam long through) {
++        return Api.ok(service.read(user.id, id, through));
++    }
++}
+diff --git a/src/main/java/cn/campustrade/chat/ChatService.java b/src/main/java/cn/campustrade/chat/ChatService.java
+new file mode 100644
+index 0000000..26c602f
+--- /dev/null
++++ b/src/main/java/cn/campustrade/chat/ChatService.java
+@@ -0,0 +1,111 @@
++package cn.campustrade.chat;
++
++import cn.campustrade.common.*;
++import cn.campustrade.mapper.*;
++import cn.campustrade.mapper.ChatMapper.*;
++import jakarta.validation.constraints.*;
++import org.springframework.context.ApplicationEventPublisher;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++import java.util.*;
++
++@Service
++public class ChatService {
++    public record Draft(@NotBlank @Size(max=500) String body,
++                        @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId) {}
++    public record History(Summary room, List<Message> messages, boolean hasMore) {}
++    public record Changed(long buyer, long seller) {}
++
++    private final ChatMapper chats;
++    private final ItemMapper items;
++    private final AccountMapper accounts;
++    private final TradeOrderMapper orders;
++    private final ApplicationEventPublisher events;
++
++    public ChatService(ChatMapper chats, ItemMapper items, AccountMapper accounts,
++                       TradeOrderMapper orders, ApplicationEventPublisher events) {
++        this.orders = orders;
++        this.chats = chats;
++        this.items = items;
++        this.accounts = accounts;
++        this.events = events;
++    }
++
++    @Transactional
++    public Summary open(long user, long itemId) {
++        var item = items.lock(itemId);
++        if (item == null || !"ACTIVE".equals(item.status)) throw Problem.missing();
++        if (item.sellerId == user) throw Problem.bad("不能给自己发私信");
++        if (!accounts.selectById(item.sellerId).enabled) throw Problem.conflict("卖家已停用");
++        return getOrCreate(user, itemId, user, item.sellerId);
++    }
++
++    @Transactional
++    public Summary fromOrder(long user, long id) {
++        var order = orders.lock(id);
++        if (order == null || (user != order.buyerId && user != order.sellerId)) throw Problem.missing();
++        if (!"PENDING".equals(order.status) && !"ACCEPTED".equals(order.status)) {
++            throw Problem.conflict("请从进行中的订单联系对方");
++        }
++        var item = items.lock(order.itemId);
++        if ("BLOCKED".equals(item.status)) throw Problem.conflict("商品已封禁");
++        return getOrCreate(user, order.itemId, order.buyerId, order.sellerId);
++    }
++
++    // 两个入口都先锁商品。卖家从订单发起时也使用原买家编号，避免把同一段对话拆成两份。
++    private Summary getOrCreate(long user, long itemId, long buyer, long seller) {
++        var room = chats.find(itemId, buyer);
++        if (room == null) {
++            chats.open(itemId, buyer, seller);
++            room = chats.find(itemId, buyer);
++        }
++        return chats.summary(user, room.id());
++    }
++
++    @Transactional(readOnly = true)
++    public History history(long user, long id, long before) {
++        // 先检查会话归属，再取正文。未参与会话的用户无法推测会话是否存在。
++        var summary = chats.summary(user, id);
++        if (summary == null) throw Problem.missing();
++        var messages = new ArrayList<>(chats.history(id, before));
++        boolean more = messages.size() > 30;
++        if (more) messages.remove(30);
++        Collections.reverse(messages);
++        return new History(summary, messages, more);
++    }
++
++    private Room member(long user, long id) {
++        var room = chats.lock(id);
++        if (room == null || (user != room.buyerId() && user != room.sellerId())) throw Problem.missing();
++        return room;
++    }
++
++    @Transactional
++    public Message send(long user, long id, Draft draft) {
++        var room = member(user, id);
++        String body = draft.body.strip();
++        var previous = chats.prior(id, user, draft.requestId);
++        if (previous != null) {
++            if (!previous.body().equals(body)) throw Problem.conflict("本次发送的内容已改变");
++            return previous;
++        }
++        // 接收者由会话推导，客户端不能指定。库存售罄后仍可协商面交。
++        long peer = user == room.buyerId() ? room.sellerId() : room.buyerId();
++        if (!accounts.selectById(peer).enabled) throw Problem.conflict("对方账号已停用");
++        if ("BLOCKED".equals(items.selectById(room.itemId()).status)) throw Problem.conflict("商品已封禁");
++        chats.send(id, user, peer, draft.requestId, body, System.currentTimeMillis());
++        var sent = chats.prior(id, user, draft.requestId);
++        chats.touch(id, sent.id());
++        events.publishEvent(new Changed(room.buyerId(), room.sellerId()));
++        return sent;
++    }
++
++    @Transactional
++    public int read(long user, long id, long through) {
++        var room = member(user, id);
++        // 只标到页面看到的最后一条，保留同时到达的新消息。
++        int count = chats.read(id, user, through);
++        if (count > 0) events.publishEvent(new Changed(room.buyerId(), room.sellerId()));
++        return count;
++    }
++}
+diff --git a/src/main/java/cn/campustrade/chat/ChatSocket.java b/src/main/java/cn/campustrade/chat/ChatSocket.java
+new file mode 100644
+index 0000000..cf93f13
+--- /dev/null
++++ b/src/main/java/cn/campustrade/chat/ChatSocket.java
+@@ -0,0 +1,116 @@
++package cn.campustrade.chat;
++
++import cn.campustrade.mapper.AccountMapper;
++import jakarta.servlet.*;
++import jakarta.websocket.*;
++import jakarta.websocket.server.*;
++import org.springframework.beans.factory.ObjectProvider;
++import org.springframework.boot.web.servlet.ServletContextInitializer;
++import org.springframework.security.oauth2.jwt.JwtDecoder;
++import org.springframework.stereotype.Component;
++import org.springframework.transaction.event.TransactionalEventListener;
++
++import java.io.IOException;
++import java.time.Instant;
++import java.util.concurrent.ConcurrentHashMap;
++
++/**
++ * 使用内嵌 Tomcat 的 Jakarta WebSocket。只发刷新信号，私信内容始终经已鉴权的 HTTP 接口读取。
++ * 每个标签页单独登记，断线后由客户端重新读取数据库。
++ */
++@Component
++public class ChatSocket implements ServletContextInitializer {
++    private record Identity(long user, int version, Instant expires) {}
++    private final ConcurrentHashMap<Session, Identity> online = new ConcurrentHashMap<>();
++    private final ObjectProvider<JwtDecoder> decoder;
++    private final ObjectProvider<AccountMapper> accounts;
++
++    public ChatSocket(ObjectProvider<JwtDecoder> decoder, ObjectProvider<AccountMapper> accounts) {
++        this.decoder = decoder;
++        this.accounts = accounts;
++    }
++
++    @Override
++    public void onStartup(ServletContext context) {
++        context.addListener(new ServletContextListener() {
++            @Override
++            public void contextInitialized(ServletContextEvent event) {
++                var server = (ServerContainer) context.getAttribute(ServerContainer.class.getName());
++                var config = ServerEndpointConfig.Builder.create(Connection.class, "/ws/chat")
++                        .configurator(new ServerEndpointConfig.Configurator() {
++                            @Override public <T> T getEndpointInstance(Class<T> type) {
++                                return type.cast(new Connection());
++                            }
++                        }).build();
++                try {
++                    server.addEndpoint(config);
++                } catch (DeploymentException e) {
++                    throw new IllegalStateException("私信连接注册失败", e);
++                }
++            }
++        });
++    }
++
++    public class Connection extends Endpoint {
++        @Override
++        public void onOpen(Session socket, EndpointConfig config) {
++            socket.setMaxTextMessageBufferSize(4096);
++            socket.setMaxIdleTimeout(10_000);
++            // 登录令牌只通过首帧发送，避免在 URL 或访问日志中留下令牌。
++            socket.addMessageHandler(String.class, frame -> {
++                var session = online.get(socket);
++                if (session != null) {
++                    if (!"ping".equals(frame) || !Instant.now().isBefore(session.expires)) close(socket);
++                    return;
++                }
++                try {
++                    var jwt = decoder.getObject().decode(frame);
++                    var identity = new Identity(Long.parseLong(jwt.getSubject()),
++                            ((Number) jwt.getClaim("ver")).intValue(), jwt.getExpiresAt());
++                    if (!valid(identity)) {
++                        close(socket);
++                        return;
++                    }
++                    socket.setMaxIdleTimeout(90_000);
++                    online.put(socket, identity);
++                    socket.getAsyncRemote().sendText("ready");
++                } catch (RuntimeException e) {
++                    close(socket);
++                }
++            });
++        }
++
++        @Override public void onClose(Session socket, CloseReason reason) { online.remove(socket); }
++        @Override public void onError(Session socket, Throwable error) { close(socket); }
++    }
++
++    private boolean valid(Identity identity) {
++        if (!Instant.now().isBefore(identity.expires)) return false;
++        var account = accounts.getObject().selectById(identity.user);
++        return account != null && account.enabled && account.tokenVersion == identity.version;
++    }
++
++    @TransactionalEventListener
++    public void afterCommit(ChatService.Changed event) {
++        online.forEach((socket, identity) -> {
++            if (identity.user != event.buyer() && identity.user != event.seller()) return;
++            try {
++                if (!socket.isOpen() || !valid(identity)) close(socket);
++                else socket.getAsyncRemote().sendText("sync", result -> {
++                    if (!result.isOK()) close(socket);
++                });
++            } catch (RuntimeException error) {
++                close(socket);
++            }
++        });
++    }
++
++    private void close(Session socket) {
++        online.remove(socket);
++        try {
++            socket.close();
++        } catch (IOException | IllegalStateException ignored) {
++            // 连接已经断开。
++        }
++    }
++}
+diff --git a/src/main/java/cn/campustrade/mapper/ChatMapper.java b/src/main/java/cn/campustrade/mapper/ChatMapper.java
+new file mode 100644
+index 0000000..db31e72
+--- /dev/null
++++ b/src/main/java/cn/campustrade/mapper/ChatMapper.java
+@@ -0,0 +1,69 @@
++package cn.campustrade.mapper;
++
++import org.apache.ibatis.annotations.*;
++import java.util.List;
++
++public interface ChatMapper {
++    record Room(long id, long itemId, long buyerId, long sellerId) {}
++    record Summary(long id, long itemId, String title, String cover, String peer,
++                   String preview, Long sentAt, long unread) {}
++    record Message(long id, long senderId, String body, long createdAt, boolean seen) {}
++
++    @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE item_id=#{item} AND buyer_id=#{buyer}")
++    Room find(long item, long buyer);
++
++    @Insert("INSERT INTO chat_room(item_id,buyer_id,seller_id) VALUES(#{item},#{buyer},#{seller})")
++    void open(long item, long buyer, long seller);
++
++    @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE id=#{id} FOR UPDATE")
++    Room lock(long id);
++
++    String MINE = "(r.buyer_id=#{user} OR r.seller_id=#{user})";
++    String SUMMARY = """
++        SELECT r.id,r.item_id,i.title,i.cover,a.nickname AS peer,m.body AS preview,m.created_at AS sent_at,
++               (SELECT COUNT(*) FROM chat_message c WHERE c.recipient_id=#{user} AND c.seen=FALSE
++                 AND c.room_id=r.id) AS unread
++        FROM chat_room r JOIN item i ON i.id=r.item_id
++        JOIN account a ON a.id=CASE WHEN r.buyer_id=#{user} THEN r.seller_id ELSE r.buyer_id END
++        LEFT JOIN chat_message m ON m.id=r.last_id
++        WHERE """ + " " + MINE;
++
++    @Select("SELECT COUNT(*) FROM chat_room r WHERE " + MINE + " AND r.last_id IS NOT NULL")
++    long count(long user);
++
++    @Select(SUMMARY + " AND r.last_id IS NOT NULL ORDER BY r.last_id DESC LIMIT #{size} OFFSET #{offset}")
++    List<Summary> list(long user, int size, int offset);
++
++    @Select(SUMMARY + " AND r.id=#{room}")
++    Summary summary(long user, long room);
++
++    @Select("SELECT COUNT(*) FROM chat_message WHERE recipient_id=#{user} AND seen=FALSE")
++    long unread(long user);
++
++    @Select("""
++        SELECT id,sender_id,body,created_at,seen FROM chat_message
++        WHERE room_id=#{room} AND id<#{before} ORDER BY id DESC LIMIT 31
++        """)
++    List<Message> history(long room, long before);
++
++    @Select("""
++        SELECT id,sender_id,body,created_at,seen FROM chat_message
++        WHERE room_id=#{room} AND sender_id=#{sender} AND request_id=#{key}
++        """)
++    Message prior(long room, long sender, String key);
++
++    @Insert("""
++        INSERT INTO chat_message(room_id,sender_id,recipient_id,request_id,body,created_at)
++        VALUES (#{room},#{sender},#{recipient},#{key},#{body},#{now})
++        """)
++    void send(long room, long sender, long recipient, String key, String body, long now);
++
++    @Update("UPDATE chat_room SET last_id=#{message} WHERE id=#{room}")
++    void touch(long room, long message);
++
++    @Update("""
++        UPDATE chat_message SET seen=TRUE WHERE room_id=#{room} AND recipient_id=#{user}
++        AND seen=FALSE AND id<=#{through}
++        """)
++    int read(long room, long user, long through);
++}
+diff --git a/src/main/java/cn/campustrade/mapper/FavoriteMapper.java b/src/main/java/cn/campustrade/mapper/FavoriteMapper.java
+new file mode 100644
+index 0000000..feccc07
+--- /dev/null
++++ b/src/main/java/cn/campustrade/mapper/FavoriteMapper.java
+@@ -0,0 +1,39 @@
++package cn.campustrade.mapper;
++
++import java.math.BigDecimal;
++import org.apache.ibatis.annotations.*;
++import java.util.List;
++
++public interface FavoriteMapper {
++    @Select("SELECT COUNT(*) FROM favorite WHERE user_id=#{user} AND item_id=#{item}")
++    boolean contains(long user, long item);
++
++    @Insert("INSERT INTO favorite(user_id,item_id) VALUES(#{user},#{item})")
++    void add(long user, long item);
++
++    @Delete("DELETE FROM favorite WHERE user_id=#{user} AND item_id=#{item}")
++    void remove(long user, long item);
++
++    @Select("SELECT COUNT(*) FROM favorite WHERE user_id=#{user}")
++    long count(long user);
++
++    record Row(long id, String status, String title, String cover, BigDecimal price, int stock) {}
++
++    // 下架后保留可移除的占位，不再展示卖家修改后的非公开内容。
++    @Select("""
++        SELECT i.id, i.status,
++          CASE WHEN i.status='ACTIVE' THEN i.title ELSE '商品暂不可用' END AS title,
++          CASE WHEN i.status='ACTIVE' THEN i.cover ELSE NULL END AS cover,
++          CASE WHEN i.status='ACTIVE' THEN i.price ELSE NULL END AS price,
++          CASE WHEN i.status='ACTIVE' THEN i.stock ELSE 0 END AS stock
++        FROM favorite f JOIN item i ON f.item_id=i.id
++        WHERE f.user_id=#{user} ORDER BY f.id DESC LIMIT #{size} OFFSET #{offset}
++        """)
++    List<Row> list(long user, int size, int offset);
++
++    @Insert("""
++        INSERT INTO notice(user_id, body, seen, created_at)
++        SELECT user_id, #{body}, FALSE, #{now} FROM favorite WHERE item_id=#{item}
++        """)
++    int notifyDrop(long item, String body, long now);
++}
+diff --git a/src/main/java/cn/campustrade/mapper/ItemMapper.java b/src/main/java/cn/campustrade/mapper/ItemMapper.java
+index f13efc4..dacfbfc 100644
+--- a/src/main/java/cn/campustrade/mapper/ItemMapper.java
++++ b/src/main/java/cn/campustrade/mapper/ItemMapper.java
+@@ -3,11 +3,36 @@ package cn.campustrade.mapper;
+ import cn.campustrade.model.Item;
+ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+ import org.apache.ibatis.annotations.*;
++import java.util.*;
++import java.util.stream.Collectors;
+ 
+ public interface ItemMapper extends BaseMapper<Item> {
+     @Select("SELECT * FROM item WHERE id=#{id} FOR UPDATE")
+     Item lock(long id);
+ 
++    record Image(long itemId, String imageId) {}
++
++    @Select("""
++        <script>
++        SELECT item_id,image_id FROM item_image WHERE item_id IN
++        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
++        ORDER BY item_id,position_no
++        </script>
++        """)
++    List<Image> gallery(@Param("ids") Set<Long> ids);
++
++    default void attachImages(List<Item> rows) {
++        if (rows.isEmpty()) return;
++        var byId = rows.stream().collect(Collectors.toMap(i -> i.id, i -> i));
++        for (var image : gallery(byId.keySet())) byId.get(image.itemId).gallery.add(image.imageId);
++    }
++
++    @Delete("DELETE FROM item_image WHERE item_id=#{id}")
++    void clearImages(long id);
++
++    @Insert("INSERT INTO item_image(item_id,position_no,image_id) VALUES(#{id},#{position},#{image})")
++    void addImage(long id, int position, String image);
++
+     // 价格、上架状态和库存一起判断。以受影响行数决定是否抢到，避免先查再扣。
+     @Update("""
+         UPDATE item SET stock=stock-#{qty}, version=version+1, updated_at=#{now}
+diff --git a/src/main/java/cn/campustrade/mapper/MeetingMapper.java b/src/main/java/cn/campustrade/mapper/MeetingMapper.java
+new file mode 100644
+index 0000000..2a980f7
+--- /dev/null
++++ b/src/main/java/cn/campustrade/mapper/MeetingMapper.java
+@@ -0,0 +1,6 @@
++package cn.campustrade.mapper;
++
++import cn.campustrade.model.Meeting;
++import com.baomidou.mybatisplus.core.mapper.BaseMapper;
++
++public interface MeetingMapper extends BaseMapper<Meeting> {}
+diff --git a/src/main/java/cn/campustrade/mapper/TradeOrderMapper.java b/src/main/java/cn/campustrade/mapper/TradeOrderMapper.java
+index 50ce17d..5137086 100644
+--- a/src/main/java/cn/campustrade/mapper/TradeOrderMapper.java
++++ b/src/main/java/cn/campustrade/mapper/TradeOrderMapper.java
+@@ -5,6 +5,9 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+ import org.apache.ibatis.annotations.*;
+ 
+ public interface TradeOrderMapper extends BaseMapper<TradeOrder> {
++    @Select("SELECT * FROM trade_order WHERE id=#{id} FOR UPDATE")
++    TradeOrder lock(long id);
++
+     // 只允许预期状态推进，且过期订单不能再被卖家接单。
+     @Update("""
+         UPDATE trade_order SET status=#{target},updated_at=#{now}
+diff --git a/src/main/java/cn/campustrade/model/Item.java b/src/main/java/cn/campustrade/model/Item.java
+index 67bba57..b57fc82 100644
+--- a/src/main/java/cn/campustrade/model/Item.java
++++ b/src/main/java/cn/campustrade/model/Item.java
+@@ -14,6 +14,9 @@ public class Item {
+     public String quality;
+     public String location;
+     public String cover;
++    @TableField(exist = false)
++    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
++    public java.util.List<String> gallery = new java.util.ArrayList<>();
+     public BigDecimal price;
+     public Integer stock;
+     public Integer sales;
+diff --git a/src/main/java/cn/campustrade/model/Meeting.java b/src/main/java/cn/campustrade/model/Meeting.java
+new file mode 100644
+index 0000000..f18c00d
+--- /dev/null
++++ b/src/main/java/cn/campustrade/model/Meeting.java
+@@ -0,0 +1,14 @@
++package cn.campustrade.model;
++
++import com.baomidou.mybatisplus.annotation.*;
++
++@TableName("meeting")
++public class Meeting {
++    @TableId(type = IdType.INPUT)
++    public Long orderId;
++    public Long proposedBy;
++    public Long meetAt;
++    public String place;
++    public Boolean confirmed;
++    public Integer version;
++}
+diff --git a/src/main/java/cn/campustrade/model/TradeOrder.java b/src/main/java/cn/campustrade/model/TradeOrder.java
+index df56ae8..612942b 100644
+--- a/src/main/java/cn/campustrade/model/TradeOrder.java
++++ b/src/main/java/cn/campustrade/model/TradeOrder.java
+@@ -21,4 +21,7 @@ public class TradeOrder {
+     public Long createdAt;
+     public Long updatedAt;
+     public Long expiresAt;
++    @TableField(exist = false)
++    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
++    public Meeting meeting;
+ }
+diff --git a/src/main/java/cn/campustrade/order/MeetingService.java b/src/main/java/cn/campustrade/order/MeetingService.java
+new file mode 100644
+index 0000000..7ce7ff8
+--- /dev/null
++++ b/src/main/java/cn/campustrade/order/MeetingService.java
+@@ -0,0 +1,100 @@
++package cn.campustrade.order;
++
++import cn.campustrade.common.Problem;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import jakarta.validation.constraints.*;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++import java.time.*;
++import java.time.format.DateTimeFormatter;
++import java.util.*;
++import java.util.function.Function;
++import java.util.stream.Collectors;
++
++@Service
++public class MeetingService {
++    public record Proposal(@NotNull Long meetAt, @NotBlank @Size(max=48) String place,
++                           @NotNull @Min(0) Integer version) {}
++    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
++            .withZone(ZoneId.of("Asia/Shanghai"));
++    private final TradeOrderMapper orders;
++    private final MeetingMapper meetings;
++    private final NoticeMapper notices;
++
++    public MeetingService(TradeOrderMapper orders, MeetingMapper meetings, NoticeMapper notices) {
++        this.orders = orders;
++        this.meetings = meetings;
++        this.notices = notices;
++    }
++
++    // 仅为本人订单列表补齐仍生效的约定，避免每张订单单独查一次数据库。
++    public void attach(List<TradeOrder> rows) {
++        var accepted = rows.stream().filter(o -> "ACCEPTED".equals(o.status))
++                .collect(Collectors.toMap(o -> o.id, Function.identity()));
++        if (!accepted.isEmpty()) {
++            meetings.selectByIds(accepted.keySet()).forEach(m -> accepted.get(m.orderId).meeting = m);
++        }
++    }
++
++    // 锁的顺序固定为先订单后预约，与取消/收货操作在同一张订单上串行。
++    private TradeOrder participant(long user, long id) {
++        var order = orders.lock(id);
++        if (order == null) throw Problem.missing();
++        if (user != order.buyerId && user != order.sellerId) throw Problem.denied();
++        if (!"ACCEPTED".equals(order.status)) throw Problem.conflict("只有待面交订单可以预约");
++        return order;
++    }
++
++    @Transactional
++    public Meeting propose(long user, long id, Proposal proposal) {
++        var order = participant(user, id);
++        long now = System.currentTimeMillis();
++        if (proposal.meetAt <= now || proposal.meetAt > now + Duration.ofDays(30).toMillis()) {
++            throw Problem.bad("请预约未来 30 天内的时间");
++        }
++        var current = meetings.selectById(id);
++        int version = current == null ? 0 : current.version;
++        if (proposal.version != version) throw stale();
++        var next = new Meeting();
++        next.orderId = id;
++        next.proposedBy = user;
++        next.meetAt = proposal.meetAt;
++        next.place = proposal.place.strip();
++        next.confirmed = false;
++        next.version = version + 1;
++        if (current == null) meetings.insert(next);
++        else meetings.updateById(next);
++        notifyPeer(order, user, next, current == null ? "发起面交预约，请确认" : "提出改约，请重新确认");
++        return next;
++    }
++
++    @Transactional
++    public Meeting confirm(long user, long id, int version) {
++        var order = participant(user, id);
++        var meeting = meetings.selectById(id);
++        if (meeting == null || version != meeting.version || meeting.confirmed) throw stale();
++        if (meeting.proposedBy == user) throw Problem.denied();
++        if (meeting.meetAt <= System.currentTimeMillis()) throw Problem.conflict("预约时间已过，请改约");
++        meeting.confirmed = true;
++        meeting.version++;
++        meetings.updateById(meeting);
++        notifyPeer(order, user, meeting, "已确认面交");
++        return meeting;
++    }
++
++    private Problem stale() {
++        return Problem.conflict("预约已变化，请刷新订单后核对");
++    }
++
++    private void notifyPeer(TradeOrder order, long user, Meeting meeting, String event) {
++        var note = new Notice();
++        note.orderId = order.id;
++        note.userId = user == order.buyerId ? order.sellerId : order.buyerId;
++        note.body = "订单 #" + order.id + " · 对方" + event + " · "
++                + TIME.format(Instant.ofEpochMilli(meeting.meetAt)) + "（北京时间） · " + meeting.place;
++        note.seen = false;
++        note.createdAt = System.currentTimeMillis();
++        notices.insert(note);
++    }
++}
+diff --git a/src/main/java/cn/campustrade/order/TradeController.java b/src/main/java/cn/campustrade/order/TradeController.java
+index 401bf76..873cef4 100644
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -36,8 +36,10 @@ public class TradeController {
+ 
+     private final OrderService service;
+     private final NoticeMapper notices;
++    private final MeetingService meetings;
+ 
+-    public TradeController(OrderService service, NoticeMapper notices) {
++    public TradeController(OrderService service, NoticeMapper notices, MeetingService meetings) {
++        this.meetings = meetings;
+         this.service = service;
+         this.notices = notices;
+     }
+@@ -52,7 +54,23 @@ public class TradeController {
+     public Api<Api.Page<TradeOrder>> list(@AuthenticationPrincipal Account user,
+             @RequestParam(defaultValue="false") boolean selling, @RequestParam(defaultValue="1") int page,
+             @RequestParam(defaultValue="10") int size) {
+-        return Api.ok(service.list(user.id, selling, page, size));
++        var result = service.list(user.id, selling, page, size);
++        meetings.attach(result.rows());
++        return Api.ok(result);
++    }
++
++    @Operation(summary = "提议或改约面交时间与地点，首次 version 为 0，之后传当前版本，meetAt 为毫秒时间戳")
++    @PutMapping("/orders/{id}/meeting")
++    public Api<Meeting> propose(@AuthenticationPrincipal Account user, @PathVariable long id,
++                                @Valid @RequestBody MeetingService.Proposal proposal) {
++        return Api.ok(meetings.propose(user.id, id, proposal));
++    }
++
++    @Operation(summary = "另一方确认当前版本的面交预约，不会自动确认收货")
++    @PatchMapping("/orders/{id}/meeting")
++    public Api<Meeting> confirm(@AuthenticationPrincipal Account user, @PathVariable long id,
++                                @RequestParam int version) {
++        return Api.ok(meetings.confirm(user.id, id, version));
+     }
+ 
+     @OrderChangeResponses
+diff --git a/src/main/resources/schema.sql b/src/main/resources/schema.sql
+index 4c99029..269c22d 100644
+--- a/src/main/resources/schema.sql
++++ b/src/main/resources/schema.sql
+@@ -80,3 +80,69 @@ CREATE TABLE IF NOT EXISTS notice (
+   INDEX idx_notice_recent (user_id, id),
+   INDEX idx_notice_unread (user_id, seen)
+ );
++
++-- 收藏不占库存。以商品开头的索引服务于降价时的批量通知。
++CREATE TABLE IF NOT EXISTS favorite (
++  id BIGINT AUTO_INCREMENT PRIMARY KEY,
++  user_id BIGINT NOT NULL,
++  item_id BIGINT NOT NULL,
++  FOREIGN KEY (user_id) REFERENCES account(id),
++  FOREIGN KEY (item_id) REFERENCES item(id),
++  UNIQUE (user_id, item_id),
++  INDEX idx_favorite_user (user_id, id),
++  INDEX idx_favorite_item (item_id, user_id)
++);
++
++-- 每位买家对每件商品只有一个会话。未发送过消息的会话不打扰卖家。
++CREATE TABLE IF NOT EXISTS chat_room (
++  id BIGINT AUTO_INCREMENT PRIMARY KEY,
++  item_id BIGINT NOT NULL,
++  buyer_id BIGINT NOT NULL,
++  seller_id BIGINT NOT NULL,
++  last_id BIGINT,
++  FOREIGN KEY (item_id) REFERENCES item(id),
++  FOREIGN KEY (buyer_id) REFERENCES account(id),
++  FOREIGN KEY (seller_id) REFERENCES account(id),
++  UNIQUE (item_id, buyer_id),
++  INDEX idx_chat_buyer (buyer_id, last_id),
++  INDEX idx_chat_seller (seller_id, last_id)
++);
++
++CREATE TABLE IF NOT EXISTS chat_message (
++  id BIGINT AUTO_INCREMENT PRIMARY KEY,
++  room_id BIGINT NOT NULL,
++  sender_id BIGINT NOT NULL,
++  recipient_id BIGINT NOT NULL,
++  request_id VARCHAR(64) NOT NULL,
++  body VARCHAR(500) NOT NULL,
++  created_at BIGINT NOT NULL,
++  seen BOOLEAN NOT NULL DEFAULT FALSE,
++  FOREIGN KEY (room_id) REFERENCES chat_room(id),
++  FOREIGN KEY (sender_id) REFERENCES account(id),
++  FOREIGN KEY (recipient_id) REFERENCES account(id),
++  UNIQUE (room_id, sender_id, request_id),
++  INDEX idx_message_history (room_id, id),
++  INDEX idx_message_unread (recipient_id, seen, room_id, id)
++);
++
++-- 一单一份当前约定。每次提议和确认都增加版本，避免确认错方案。
++CREATE TABLE IF NOT EXISTS meeting (
++  order_id BIGINT PRIMARY KEY,
++  proposed_by BIGINT NOT NULL,
++  meet_at BIGINT NOT NULL,
++  place VARCHAR(48) NOT NULL,
++  confirmed BOOLEAN NOT NULL DEFAULT FALSE,
++  version INT NOT NULL,
++  FOREIGN KEY (order_id) REFERENCES trade_order(id),
++  FOREIGN KEY (proposed_by) REFERENCES account(id)
++);
++
++-- 封面仍由 item.cover 保存，最多五张附图。旧商品无需迁移。
++CREATE TABLE IF NOT EXISTS item_image (
++  item_id BIGINT NOT NULL,
++  position_no INT NOT NULL CHECK (position_no BETWEEN 1 AND 5),
++  image_id VARCHAR(40) NOT NULL,
++  PRIMARY KEY (item_id, position_no),
++  UNIQUE (item_id, image_id),
++  FOREIGN KEY (item_id) REFERENCES item(id)
++);
+diff --git a/src/test/java/cn/campustrade/CampusIntegrationTest.java b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+index 12cd176..dbaa915 100644
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -113,7 +113,7 @@ class CampusIntegrationTest {
+ 
+     private Form form(int stock, Integer version) {
+         return new Form("测试相机", "带镜头", Category.DIGITAL, Quality.GOOD, "东门",
+-                "0", new BigDecimal("19.90"), stock, version);
++                "0", new BigDecimal("19.90"), stock, version, null);
+     }
+ 
+     private OrderService.Checkout request() {
+diff --git a/src/test/java/cn/campustrade/PhaseOneIntegrationTest.java b/src/test/java/cn/campustrade/PhaseOneIntegrationTest.java
+new file mode 100644
+index 0000000..38e6805
+--- /dev/null
++++ b/src/test/java/cn/campustrade/PhaseOneIntegrationTest.java
+@@ -0,0 +1,281 @@
++package cn.campustrade;
++
++import cn.campustrade.catalog.CatalogService;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import cn.campustrade.order.OrderService;
++import com.fasterxml.jackson.databind.*;
++import org.junit.jupiter.api.*;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
++import org.springframework.boot.test.context.SpringBootTest;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.mock.web.MockMultipartFile;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
++
++import javax.imageio.ImageIO;
++import java.awt.image.BufferedImage;
++import java.io.*;
++import java.math.BigDecimal;
++import java.util.*;
++import java.util.concurrent.*;
++import static cn.campustrade.catalog.CatalogService.*;
++import static org.junit.jupiter.api.Assertions.*;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++@SpringBootTest(properties = {
++        "spring.datasource.url=jdbc:h2:mem:phase_one;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
++        "spring.profiles.active=local", "trade.scan-ms=600000", "logging.level.root=WARN"})
++@AutoConfigureMockMvc
++@TestInstance(TestInstance.Lifecycle.PER_CLASS)
++class PhaseOneIntegrationTest {
++    @Autowired MockMvc mvc;
++    @Autowired ObjectMapper json;
++    @Autowired CatalogService catalog;
++    @Autowired OrderService orders;
++    @Autowired JdbcTemplate jdbc;
++    @Autowired ItemMapper items;
++
++    String buyer, seller, other;
++    long buyerId, sellerId;
++    Item item;
++
++    private JsonNode request(String auth, MockHttpServletRequestBuilder req, int expected) throws Exception {
++        if (auth != null) req.header("Authorization", auth);
++        var res = mvc.perform(req).andExpect(status().is(expected)).andReturn().getResponse();
++        return json.readTree(res.getContentAsByteArray()).path("data");
++    }
++
++    private MockHttpServletRequestBuilder body(MockHttpServletRequestBuilder req, Object data) throws Exception {
++        return req.contentType("application/json").content(json.writeValueAsBytes(data));
++    }
++
++    private JsonNode login(String name) throws Exception {
++        return request(null, body(post("/api/auth/login"), Map.of("username", name, "password", "Campus@123")), 200);
++    }
++
++    @BeforeAll void accounts() throws Exception {
++        var b = login("buyer");
++        var s = login("seller");
++        buyerId = b.at("/user/id").asLong();
++        sellerId = s.at("/user/id").asLong();
++        buyer = "Bearer " + b.path("token").asText();
++        seller = "Bearer " + s.path("token").asText();
++        other = "Bearer " + login("admin").path("token").asText();
++    }
++
++    private Form form(String price, Integer version, List<String> gallery) {
++        return new Form("实拍教材", "无缺页", Category.BOOKS, Quality.GOOD, "书店",
++                "0", new BigDecimal(price), 1, version, gallery);
++    }
++
++    @BeforeEach void publish() {
++        item = catalog.save(sellerId, null, form("29.90", null, null));
++    }
++
++    private int drops() {
++        return jdbc.queryForObject("SELECT COUNT(*) FROM notice WHERE user_id=? AND body LIKE ?",
++                Integer.class, buyerId, "收藏降价%（#" + item.id + "）%");
++    }
++
++    @Test void favoritesArePrivateAndPriceDropsAreTransactional() throws Exception {
++        String path = "/api/favorites/" + item.id;
++        request(null, put(path), 401);
++        request(seller, put(path), 400);
++        request(buyer, put(path), 200);
++        request(buyer, put(path), 200);
++        assertTrue(request(buyer, get(path), 200).asBoolean());
++        assertFalse(request(other, get(path), 200).asBoolean());
++        var list = request(buyer, get("/api/favorites"), 200);
++        assertEquals(item.id.longValue(), list.at("/rows/0/id").asLong());
++        assertEquals(1, items.selectById(item.id).stock);
++        catalog.save(sellerId, item.id, form("29.9", 0, null));
++        catalog.save(sellerId, item.id, form("40.00", 1, null));
++        assertEquals(0, drops());
++        catalog.save(sellerId, item.id, form("18.20", 2, null));
++        assertEquals(1, drops());
++        request(buyer, delete(path), 200);
++        request(buyer, delete(path), 200);
++        catalog.save(sellerId, item.id, form("17", 3, null));
++        assertEquals(1, drops());
++    }
++
++    @Test void hiddenGoodsCanStillBeRemovedWithoutExposingTheirContents() throws Exception {
++        String path = "/api/favorites/" + item.id;
++        request(buyer, put(path), 200);
++        catalog.status(sellerId, item.id, false, false);
++        catalog.save(sellerId, item.id, form("12", 1, null));
++        assertEquals(0, drops());
++        request(other, put(path), 404);
++        var row = request(buyer, get("/api/favorites"), 200).at("/rows/0");
++        assertEquals("商品暂不可用", row.path("title").asText());
++        assertTrue(row.path("price").isNull());
++        request(buyer, delete(path), 200);
++    }
++
++    private String open() throws Exception {
++        var r = request(buyer, post("/api/chats?itemId=" + item.id), 200);
++        return "/api/chats/" + r.get("id").asLong();
++    }
++
++    private JsonNode send(String path, String auth, String text, String key, int expected) throws Exception {
++        return request(auth, body(post(path), Map.of("body", text, "requestId", key)), expected);
++    }
++
++    @Test void onlyMembersCanSeeSendAndMarkTheirMessages() throws Exception {
++        request(seller, post("/api/chats?itemId=" + item.id), 400);
++        String path = open();
++        assertEquals(path, open());
++        request(null, get(path), 401);
++        request(other, get(path), 404);
++        send(path, other, "冒充", "bad-peer", 404);
++        request(other, patch(path + "/read?through=99"), 404);
++        send(path, buyer, " ", "bad-blank", 400);
++        send(path, buyer, "a".repeat(501), "too-long", 400);
++        var first = send(path, buyer, "请问有笔记吗", "retry-0001", 200);
++        assertEquals(first, send(path, buyer, "请问有笔记吗", "retry-0001", 200));
++        send(path, buyer, "换个问题", "retry-0001", 409);
++        send(path, buyer, "可以面交吗", "retry-0002", 200);
++        assertEquals(2, request(seller, get(path), 200).at("/room/unread").asInt());
++        String mark = path + "/read?through=" + first.get("id").asLong();
++        assertEquals(0, request(buyer, patch(mark), 200).asInt());
++        assertEquals(1, request(seller, patch(mark), 200).asInt());
++        var result = request(seller, get(path), 200);
++        assertEquals(1, result.at("/room/unread").asInt());
++        assertTrue(result.at("/messages/0/seen").asBoolean());
++        assertFalse(result.at("/messages/1/seen").asBoolean());
++        send(path, seller, "没问题", "retry-0001", 200);
++        assertEquals("没问题", request(buyer, get("/api/chats"), 200).at("/rows/0/preview").asText());
++        assertTrue(request(buyer, get("/api/chats/unread"), 200).asLong() >= 1);
++    }
++
++    @Test void historyCursorDoesNotRepeatMessages() throws Exception {
++        String path = open();
++        for (int i=1; i<=31; i++) send(path, buyer, "第" + i + "条", "message-" + i, 200);
++        var latest = request(seller, get(path), 200);
++        assertEquals(30, latest.path("messages").size());
++        assertTrue(latest.get("hasMore").asBoolean());
++        var older = request(seller, get(path + "?before=" + latest.at("/messages/0/id").asLong()), 200);
++        assertEquals(1, older.path("messages").size());
++        assertEquals("第1条", older.at("/messages/0/body").asText());
++        assertFalse(older.get("hasMore").asBoolean());
++    }
++
++    private String order(boolean accept) throws Exception {
++        var order = orders.place(buyerId, new OrderService.Checkout(
++                item.id, 1, item.price, UUID.randomUUID().toString()));
++        String path = "/api/orders/" + order.id;
++        if (accept) request(seller, post(path + "/ACCEPT"), 200);
++        return path;
++    }
++
++    private JsonNode propose(String path, String auth, int version, String place, long at, int expected)
++            throws Exception {
++        return request(auth, body(put(path + "/meeting"), Map.of(
++                "version", version, "place", place, "meetAt", at)), expected);
++    }
++
++    @Test void orderCanOpenChatWhenLastUnitWasReserved() throws Exception {
++        String order = order(false);
++        String path = "/api/chats" + order.substring("/api".length());
++        assertEquals(0, items.selectById(item.id).stock);
++        request(other, post(path), 404);
++        var id = request(seller, post(path), 200).path("id").asLong();
++        assertEquals(id, request(buyer, post(path), 200).path("id").asLong());
++        assertEquals("/api/chats/" + id, open());
++        request(buyer, post(order + "/CANCEL"), 200);
++        request(seller, post(path), 409);
++    }
++
++    @Test void meetingRequiresTwoParticipantsAndFreshVersion() throws Exception {
++        String path = order(false);
++        long at = System.currentTimeMillis() + 7200000;
++        propose(path, buyer, 0, "北门", at, 409);
++        request(seller, post(path + "/ACCEPT"), 200);
++        propose(path, other, 0, "北门", at, 403);
++        propose(path, buyer, 0, " ", at, 400);
++        propose(path, buyer, 0, "北门", 1, 400);
++        propose(path, buyer, 0, "北门", at + TimeUnit.DAYS.toMillis(30), 400);
++        assertEquals(1, propose(path, buyer, 0, "北门", at, 200).path("version").asInt());
++        request(buyer, patch(path + "/meeting?version=1"), 403);
++        request(other, patch(path + "/meeting?version=1"), 403);
++        request(seller, patch(path + "/meeting?version=1"), 200);
++        var next = propose(path, seller, 2, "图书馆", at + 1000, 200);
++        assertFalse(next.path("confirmed").asBoolean());
++        request(buyer, patch(path + "/meeting?version=1"), 409);
++        assertTrue(request(buyer, get("/api/notices"), 200).at("/rows/0/body").asText().contains("改约"));
++        request(buyer, patch(path + "/meeting?version=3"), 200);
++        request(buyer, patch(path + "/meeting?version=3"), 409);
++        var active = request(buyer, get("/api/orders"), 200).at("/rows/0");
++        assertEquals("ACCEPTED", active.path("status").asText());
++        assertEquals("图书馆", active.at("/meeting/place").asText());
++        assertTrue(active.at("/meeting/confirmed").asBoolean());
++        assertEquals("书店", active.path("location").asText());
++        request(buyer, post(path + "/COMPLETE"), 200);
++        propose(path, buyer, 4, "食堂", at, 409);
++        assertFalse(request(buyer, get("/api/orders"), 200).at("/rows/0").has("meeting"));
++    }
++
++    @Test void concurrentProposalsDoNotOverwriteAndCancellationStopsConfirmation() throws Exception {
++        String path = order(true);
++        var pool = Executors.newFixedThreadPool(2);
++        var gate = new CyclicBarrier(2);
++        try {
++            Callable<Integer> attempt = () -> {
++                var cmd = body(put(path + "/meeting"), Map.of("version", 0, "place", "东门",
++                        "meetAt", System.currentTimeMillis() + 3600000));
++                gate.await(5, TimeUnit.SECONDS);
++                return mvc.perform(cmd.header("Authorization", buyer)).andReturn().getResponse().getStatus();
++            };
++            var a = pool.submit(attempt);
++            var b = pool.submit(attempt);
++            assertEquals(Set.of(200, 409), Set.of(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS)));
++        } finally {
++            pool.shutdownNow();
++        }
++        request(buyer, post(path + "/CANCEL"), 200);
++        request(seller, patch(path + "/meeting?version=1"), 409);
++        assertEquals(1, items.selectById(item.id).stock);
++    }
++
++    private String upload(String auth) throws Exception {
++        var output = new ByteArrayOutputStream();
++        var image = new BufferedImage(2400, 600, BufferedImage.TYPE_INT_ARGB);
++        ImageIO.write(image, "png", output);
++        var file = new MockMultipartFile("file", "example.png", "image/png", output.toByteArray());
++        return request(auth, multipart("/api/photos").file(file), 200).asText();
++    }
++
++    @Test void galleryUsesOwnedCompressedPicturesAndPreservesOrderAcrossLegacyEdits() throws Exception {
++        String photo = upload(seller);
++        var bytes = mvc.perform(get("/api/photos/" + photo)).andReturn().getResponse().getContentAsByteArray();
++        var image = ImageIO.read(new ByteArrayInputStream(bytes));
++        assertEquals(1600, image.getWidth());
++        assertEquals(400, image.getHeight());
++        assertTrue(image.getColorModel().hasAlpha());
++        String path = "/api/items/" + item.id;
++        var images = List.of("1", photo, "4", "3", "2");
++        request(null, get(path), 200);
++        request(seller, body(put(path), form("18", 0, images)), 200);
++        assertEquals(json.valueToTree(images), request(null, get(path), 200).path("gallery"));
++        assertEquals(json.valueToTree(images), request(seller, get("/api/me/items"), 200).at("/rows/0/gallery"));
++        catalog.save(sellerId, item.id, form("18", 1, null));
++        assertEquals(json.valueToTree(images), request(null, get(path), 200).path("gallery"));
++        catalog.save(sellerId, item.id, form("18", 2, List.of()));
++        assertFalse(request(null, get(path), 200).has("gallery"));
++    }
++
++    @Test void invalidGalleryDoesNotChangeItemOrSendNotice() throws Exception {
++        request(buyer, put("/api/favorites/" + item.id), 200);
++        String path = "/api/items/" + item.id;
++        for (var invalid : List.of(List.of("0"), List.of("3", "3"), List.of("bad"),
++                List.of("1","2","3","4","5","6"), List.of(upload(buyer)))) {
++            request(seller, body(put(path), form("12", 0, invalid)), 400);
++        }
++        assertEquals(0, items.selectById(item.id).version);
++        assertEquals(0, drops());
++        request(buyer, delete("/api/favorites/" + item.id), 200);
++    }
++}
+diff --git a/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java b/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
+index 0f59998..e517976 100644
+--- a/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
++++ b/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
+@@ -17,7 +17,7 @@ import static org.mockito.Mockito.*;
+ 
+ class CatalogSearchTest {
+     private final ItemMapper items = mock(ItemMapper.class);
+-    private final CatalogService catalog = new CatalogService(items, null, null);
++    private final CatalogService catalog = new CatalogService(items, null, null, null);
+ 
+     @ParameterizedTest(name = "关键词长度 {0}，最低价 {1}，最高价 {2}")
+     @CsvSource({
+diff --git a/web/src/App.vue b/web/src/App.vue
+index 314d733..0cee84a 100644
+--- a/web/src/App.vue
++++ b/web/src/App.vue
+@@ -2,6 +2,8 @@
+ import { ref, onMounted, onUnmounted, reactive, watch } from 'vue'
+ import {
+   Bell,
++  Heart,
++  MessagesSquare,
+   ClipboardList,
+   Search,
+   Store,
+@@ -16,11 +18,15 @@ import Modal from './Modal.vue'
+ import Market from './Market.vue'
+ import Editor from './Editor.vue'
+ import Board from './Board.vue'
++import ChatPanel from './ChatPanel.vue'
++import { useChat } from './useChat'
+ 
+ const view = ref('market')
+ const headings: Record<string, string> = {
+   orders: '我的订单',
++  favorites: '我的收藏',
+   notices: '消息中心',
++  chats: '消息中心',
+   mine: '我的发布',
+   admin: '管理工作台',
+ }
+@@ -31,6 +37,16 @@ const revision = ref(0)
+ type PublicConfig = { demo: boolean; expireMinutes: number }
+ const config = ref<PublicConfig>()
+ const unread = ref(0)
++const chatCount = ref(0)
++const selected = ref<number>()
++const { signal, online } = useChat()
++let counterVersion = 0
++watch(signal, refreshCount)
++
++function chat(id: number) {
++  go('chats')
++  selected.value = id
++}
+ const busy = ref(false)
+ const credentials = reactive({ username: '', password: '', nickname: '', campus: '' })
+ let timer: number
+@@ -44,6 +60,7 @@ function go(target: string) {
+     return
+   }
+   if (target !== 'market') submitted.value = query.value = ''
++  if (target !== 'chats' || view.value !== 'chats') selected.value = undefined
+   view.value = target
+   revision.value++
+   window.scrollTo(0, 0)
+@@ -104,12 +121,20 @@ async function logout() {
+ async function refreshCount() {
+   const id = user.value?.id
+   if (!id) return
+-  const count = await api<number>('/notices/unread')
+-  if (id === user.value?.id) unread.value = count
++  const version = ++counterVersion
++  const [count, chats] = await Promise.all([
++    api<number>('/notices/unread'),
++    api<number>('/chats/unread'),
++  ])
++  if (id === user.value?.id && version === counterVersion) {
++    unread.value = count
++    chatCount.value = chats
++  }
+ }
+ watch(user, (value) => {
+   if (!value) {
+-    unread.value = 0
++    unread.value = chatCount.value = 0
++    selected.value = undefined
+     view.value = 'market'
+     modal.value = ''
+     revision.value++
+@@ -129,7 +154,9 @@ onUnmounted(() => clearInterval(timer))
+ <template>
+   <header>
+     <div class="wrap topbar">
+-      <button class="brand" @click="home"><img src="/mark.svg" alt="" />Campus<span>Trade</span></button>
++      <button class="brand" @click="home">
++        <img src="/mark.svg" alt="" />Campus<span>Trade</span>
++      </button>
+       <form role="search" class="search" @submit.prevent="search">
+         <Search /><input
+           v-model="query"
+@@ -144,11 +171,17 @@ onUnmounted(() => clearInterval(timer))
+       </form>
+       <nav>
+         <button :class="{ current: view === 'market' }" @click="home"><Store />市集</button>
++        <button :class="{ current: view === 'favorites' }" @click="go('favorites')">
++          <Heart />收藏
++        </button>
+         <button :class="{ current: view === 'orders' }" @click="go('orders')">
+           <ClipboardList />订单
+         </button>
+-        <button :class="{ current: view === 'notices' }" @click="go('notices')">
+-          <Bell />消息<b v-if="unread">{{ unread }}</b>
++        <button
++          :class="{ current: view === 'notices' || view === 'chats' }"
++          @click="go(chatCount ? 'chats' : 'notices')"
++        >
++          <Bell />消息<b v-if="unread + chatCount">{{ unread + chatCount }}</b>
+         </button>
+         <button v-if="user?.roleName === 'ADMIN'" @click="go('admin')"><ShieldCheck />管理</button>
+         <button class="account" @click="openAccount">
+@@ -171,20 +204,46 @@ onUnmounted(() => clearInterval(timer))
+     </section>
+     <div v-if="view !== 'market' || submitted" class="page-head row between">
+       <h1>{{ headings[view] || '搜索结果 · ' + submitted }}</h1>
+-      <button v-if="view === 'mine'" class="primary" @click="go('publish')"><Plus />发布闲置</button>
++      <button v-if="view === 'mine'" class="primary" @click="go('publish')">
++        <Plus />发布闲置
++      </button>
+       <button v-else class="soft" @click="go(view)"><RefreshCw />刷新</button>
+     </div>
++    <div class="row tabs section" v-if="view === 'notices' || view === 'chats'">
++      <button :class="{ active: view === 'notices' }" @click="go('notices')">
++        <Bell />交易通知 {{ unread || '' }}
++      </button>
++      <button :class="{ active: view === 'chats' }" @click="go('chats')">
++        <MessagesSquare />私信 {{ chatCount || '' }}
++      </button>
++    </div>
+     <Market
+-      v-if="view === 'market' || view === 'mine'"
++      v-if="view === 'market' || view === 'mine' || view === 'favorites'"
+       :key="revision"
+       :mode="view"
+       :expire-minutes="config?.expireMinutes"
+       :q="submitted"
+       @go="go"
++      @chat="chat"
+       @login="openAccount"
+       @changed="refreshCount"
+     />
+-    <Board v-else :key="revision" :view="view" @changed="refreshCount" />
++    <ChatPanel
++      v-else-if="view === 'chats'"
++      :key="revision"
++      v-model:selected="selected"
++      :signal="signal"
++      :online="online"
++      @changed="refreshCount"
++    />
++    <Board
++      v-else
++      :key="view === 'orders' ? 'orders' : revision"
++      :refresh="revision"
++      :view="view"
++      @changed="refreshCount"
++      @chat="chat"
++    />
+   </main>
+   <footer class="wrap row between">
+     <span>CampusTrade · 校园二手交易平台</span>
+@@ -203,7 +262,9 @@ onUnmounted(() => clearInterval(timer))
+   />
+   <Modal
+     v-else-if="modal"
+-    :title="modal === 'profile' ? '个人信息' : modal === 'login' ? '登录 CampusTrade' : '注册新账号'"
++    :title="
++      modal === 'profile' ? '个人信息' : modal === 'login' ? '登录 CampusTrade' : '注册新账号'
++    "
+     @close="modal = ''"
+   >
+     <form class="stack" @submit.prevent="authenticate()">
+diff --git a/web/src/Board.vue b/web/src/Board.vue
+index 8db15ab..14e11b5 100644
+--- a/web/src/Board.vue
++++ b/web/src/Board.vue
+@@ -1,14 +1,25 @@
+ <script setup lang="ts">
+-import { ref, onMounted } from 'vue'
++import { ref, onMounted, watch } from 'vue'
+ import { Bell, Inbox } from 'lucide-vue-next'
+-import { api, date, states, money, toast, type Order, type Account, type Notice, type Page } from './api'
++import {
++  api,
++  date,
++  states,
++  money,
++  toast,
++  type Order,
++  type Account,
++  type Notice,
++  type Page,
++} from './api'
+ import Market from './Market.vue'
+ import Pager from './Pager.vue'
+ import Cover from './Cover.vue'
+ import Modal from './Modal.vue'
++import MeetingPanel from './MeetingPanel.vue'
+ 
+-const { view } = defineProps<{ view: string }>()
+-const emit = defineEmits<{ changed: [] }>()
++const { view, refresh } = defineProps<{ view: string; refresh: number }>()
++const emit = defineEmits<{ changed: []; chat: [number] }>()
+ const admin = view === 'admin'
+ const tabs = admin ? ['用户管理', '商品管理', '订单管理'] : ['我买到的', '我卖出的']
+ const tab = ref(0)
+@@ -47,6 +58,10 @@ async function load(n = 1) {
+     if (id === revision) loading.value = false
+   }
+ }
++async function contact(id: number) {
++  const room = await api<{ id: number }>('/chats/orders/' + id, 'POST')
++  emit('chat', room.id)
++}
+ function ask(path: string, label: string, method = 'POST') {
+   pending.value = { path, label, method }
+ }
+@@ -59,11 +74,19 @@ async function confirm() {
+   emit('changed')
+   toast('操作成功')
+ }
++function refreshOrders() {
++  load(page.value)
++  emit('changed')
++}
+ async function read(id?: number) {
+   await api('/notices/read' + (id ? '?id=' + id : ''), 'PATCH')
+   emit('changed')
+   load(page.value)
+ }
++watch(
++  () => refresh,
++  () => load(page.value),
++)
+ onMounted(() => load())
+ </script>
+ <template>
+@@ -135,12 +158,13 @@ onMounted(() => load())
+           >
+           <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
+           <small
+-            >面交 · {{ o.location }}
++            >{{ o.meeting ? '原定地点' : '面交' }} · {{ o.location }}
+             {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
+           >
+         </div>
+         <span class="status">{{ states[o.status] }}</span>
+-        <div class="row" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
++        <div class="row order-actions" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
++          <button v-if="!admin" class="link" @click="contact(o.id)">联系对方</button>
+           <button
+             class="soft"
+             @click="
+@@ -167,6 +191,11 @@ onMounted(() => load())
+             确认收货
+           </button>
+         </div>
++        <MeetingPanel
++          v-if="!admin && o.status === 'ACCEPTED'"
++          :order="o"
++          @changed="refreshOrders"
++        />
+       </div>
+     </div>
+     <Pager :total="total" :page="page" :size="10" @change="load" />
+diff --git a/web/src/Carousel.vue b/web/src/Carousel.vue
+new file mode 100644
+index 0000000..b2ed155
+--- /dev/null
++++ b/web/src/Carousel.vue
+@@ -0,0 +1,98 @@
++<script setup lang="ts">
++import { ref } from 'vue'
++import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
++import Cover from './Cover.vue'
++
++const { images } = defineProps<{ images: string[] }>()
++const index = ref(0)
++let touch = 0
++function move(delta: number) {
++  index.value = (index.value + delta + images.length) % images.length
++}
++function swipe(event: TouchEvent) {
++  const offset = event.changedTouches[0].clientX - touch
++  if (Math.abs(offset) > 50) move(offset < 0 ? 1 : -1)
++}
++</script>
++
++<template>
++  <div
++    class="carousel"
++    role="group"
++    aria-label="商品相册"
++    @keydown.left.prevent="move(-1)"
++    @keydown.right.prevent="move(1)"
++  >
++    <div
++      class="slide"
++      @touchstart.passive="touch = $event.touches[0].clientX"
++      @touchend.passive="swipe"
++    >
++      <Cover :cover="images[index]" />
++      <template v-if="images.length > 1">
++        <button aria-label="上一张" @click="move(-1)"><ChevronLeft /></button>
++        <button aria-label="下一张" @click="move(1)"><ChevronRight /></button>
++        <span aria-live="polite">{{ index + 1 }} / {{ images.length }}</span>
++      </template>
++    </div>
++    <div v-if="images.length > 1" class="previews">
++      <button
++        v-for="(image, i) in images"
++        :key="image"
++        :aria-label="'查看第 ' + (i + 1) + ' 张图片'"
++        :aria-pressed="index === i"
++        @click="index = i"
++      >
++        <Cover :cover="image" />
++      </button>
++    </div>
++  </div>
++</template>
++
++<style scoped>
++.slide {
++  position: relative;
++}
++.slide img {
++  object-fit: contain;
++}
++.slide button,
++.slide span {
++  position: absolute;
++  color: white;
++  background: #13213fb5;
++  border-radius: 18px;
++  padding: 6px;
++}
++.slide button {
++  top: calc(50% - 16px);
++  left: 8px;
++}
++.slide button + button {
++  left: auto;
++  right: 8px;
++}
++.slide span {
++  right: 8px;
++  bottom: 8px;
++  padding: 2px 9px;
++  font-size: 12px;
++}
++.previews {
++  margin-top: 8px;
++  display: grid;
++  grid-template-columns: repeat(6, minmax(0, 1fr));
++  gap: 6px;
++}
++.previews button {
++  border-radius: 8px;
++  border: 2px solid transparent;
++  padding: 1px;
++}
++.previews button[aria-pressed='true'] {
++  border-color: var(--blue);
++}
++.carousel .previews .cover {
++  border-radius: 5px;
++}
++</style>
+diff --git a/web/src/ChatPanel.vue b/web/src/ChatPanel.vue
+new file mode 100644
+index 0000000..54ee3c5
+--- /dev/null
++++ b/web/src/ChatPanel.vue
+@@ -0,0 +1,299 @@
++<script setup lang="ts">
++import { nextTick, ref, watch } from 'vue'
++import { ArrowLeft, MessagesSquare, Send } from 'lucide-vue-next'
++import { api, date, user, type Page } from './api'
++import Cover from './Cover.vue'
++import Pager from './Pager.vue'
++
++interface Room {
++  id: number
++  title: string
++  cover: string
++  peer: string
++  preview: string | null
++  sentAt: number | null
++  unread: number
++}
++interface Line {
++  id: number
++  senderId: number
++  body: string
++  createdAt: number
++  seen: boolean
++}
++interface History {
++  room: Room
++  messages: Line[]
++  hasMore: boolean
++}
++const props = defineProps<{ signal: number; online: boolean }>()
++const selected = defineModel<number>('selected')
++const emit = defineEmits<{ changed: [] }>()
++const rooms = ref<Page<Room>>()
++const room = ref<Room>()
++const history = ref<Line[]>([])
++const more = ref(false)
++const draft = ref('')
++const sending = ref(false)
++const loadingOlder = ref(false)
++const log = ref<HTMLElement>()
++let page = 1
++let listVersion = 0
++let latest = 0
++let requestId = ''
++
++async function list(n = page) {
++  page = n
++  const current = ++listVersion
++  const result = await api<Page<Room>>('/chats?page=' + n)
++  if (current === listVersion) rooms.value = result
++}
++
++async function refresh() {
++  const id = selected.value
++  const version = ++latest
++  if (!id) return
++  const result = await api<History>('/chats/' + id)
++  if (version !== latest || selected.value !== id) return
++  room.value = result.room
++  const first = result.messages[0]
++  // 断线太久时，新旧窗口可能完全不相交，此时重新提供“更早消息”入口。
++  const overlap = first && history.value.some((line) => line.id === first.id)
++  const keep = overlap ? history.value.filter((line) => line.id < first.id) : []
++  const last = result.messages.at(-1)
++  const changed = history.value.at(-1)?.id !== last?.id
++  history.value = [...keep, ...result.messages]
++  if (!keep.length) more.value = result.hasMore
++  await nextTick()
++  if (changed && log.value) log.value.scrollTop = log.value.scrollHeight
++  if (!document.hidden && last && result.room.unread && selected.value === id) {
++    await api('/chats/' + id + '/read?through=' + last.id, 'PATCH')
++    emit('changed')
++    await list()
++  }
++}
++async function earlier() {
++  const id = selected.value
++  const before = history.value[0]?.id
++  if (!id || !before || loadingOlder.value) return
++  loadingOlder.value = true
++  try {
++    const result = await api<History>('/chats/' + id + '?before=' + before)
++    if (selected.value !== id || before !== history.value[0]?.id) return
++    const height = log.value?.scrollHeight || 0
++    history.value = [...result.messages, ...history.value]
++    more.value = result.hasMore
++    await nextTick()
++    if (log.value) log.value.scrollTop += log.value.scrollHeight - height
++  } finally {
++    loadingOlder.value = false
++  }
++}
++async function send() {
++  const id = selected.value
++  const body = draft.value.trim()
++  if (!id || !body || sending.value) return
++  sending.value = true
++  requestId ||= crypto.randomUUID()
++  try {
++    await api('/chats/' + id, 'POST', { body, requestId })
++    if (selected.value === id) {
++      draft.value = ''
++      requestId = ''
++    }
++    await Promise.all([list(1), refresh()])
++  } finally {
++    sending.value = false
++  }
++}
++watch(
++  selected,
++  () => {
++    history.value = []
++    room.value = undefined
++    draft.value = requestId = ''
++    more.value = false
++    refresh()
++  },
++  { immediate: true },
++)
++watch(
++  () => props.signal,
++  () => {
++    list()
++    refresh()
++  },
++)
++list()
++</script>
++
++<template>
++  <div class="conversations" :class="{ chosen: selected }">
++    <aside>
++      <div v-if="!rooms?.total" class="empty">
++        <MessagesSquare />{{ rooms ? '从商品详情发起私聊' : '加载中…' }}
++      </div>
++      <button
++        v-for="r in rooms?.rows"
++        :key="r.id"
++        class="thread"
++        :class="{ current: r.id === selected }"
++        @click="selected = r.id"
++      >
++        <Cover :cover="r.cover" />
++        <span class="grow"
++          ><strong>{{ r.peer }} · {{ r.title }}</strong
++          ><small>{{ r.preview }}</small></span
++        >
++        <b v-if="r.unread">{{ r.unread }}</b>
++      </button>
++      <Pager
++        v-if="rooms"
++        :total="rooms.total"
++        :size="rooms.size"
++        :page="rooms.page"
++        @change="list"
++      />
++    </aside>
++    <section v-if="selected" class="talk">
++      <div class="row">
++        <button class="icon" aria-label="返回会话列表" @click="selected = undefined">
++          <ArrowLeft />
++        </button>
++        <div class="grow">
++          <h3>{{ room?.peer }}</h3>
++          <small>{{ room?.title }}</small>
++        </div>
++        <small>{{ online ? '已连接' : '重连中' }}</small>
++      </div>
++      <div class="messages" role="log" ref="log">
++        <button class="link wide" v-if="more" :disabled="loadingOlder" @click="earlier">
++          查看更早消息
++        </button>
++        <div class="empty" v-if="!history.length">
++          {{ room ? '还没有消息，聊聊商品成色或面交安排吧' : '正在打开会话…' }}
++        </div>
++        <div
++          v-for="m in history"
++          :key="m.id"
++          class="line"
++          :class="{ own: m.senderId === user?.id }"
++        >
++          <p>{{ m.body }}</p>
++          <time
++            >{{ date(m.createdAt) }}
++            {{ m.senderId === user?.id ? (m.seen ? '已读' : '未读') : '' }}</time
++          >
++        </div>
++      </div>
++      <form class="row" @submit.prevent="send">
++        <input
++          class="grow"
++          v-model="draft"
++          :disabled="sending || !room"
++          @input="requestId = ''"
++          maxlength="500"
++          placeholder="输入私信，回车发送"
++          aria-label="私信内容"
++        />
++        <button class="primary" :disabled="sending || !draft.trim()"><Send />发送</button>
++      </form>
++    </section>
++    <div v-else class="empty"><MessagesSquare />选择会话查看聊天记录</div>
++  </div>
++</template>
++
++<style scoped>
++.conversations {
++  display: grid;
++  grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  background: white;
++  overflow: hidden;
++}
++aside {
++  border-right: 1px solid var(--border);
++  min-width: 0;
++  max-height: 70dvh;
++  overflow: auto;
++}
++.thread {
++  width: 100%;
++  text-align: left;
++  padding: 16px;
++  gap: 12px;
++  border-bottom: 1px solid var(--border);
++}
++.thread:hover,
++.thread.current {
++  background: var(--light);
++}
++.thread .cover {
++  width: 54px;
++  aspect-ratio: 1.4;
++  border-radius: 7px;
++}
++.thread strong,
++.thread small {
++  display: block;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++.thread b {
++  background: #d34424;
++  color: white;
++  padding: 2px 7px;
++  font-size: 12px;
++  border-radius: 12px;
++}
++.talk {
++  display: grid;
++  grid-template-rows: auto 1fr auto;
++  min-height: 350px;
++  height: clamp(360px, 64dvh, 690px);
++}
++.talk > .row {
++  padding: 14px 18px;
++}
++.messages {
++  overflow-y: auto;
++  background: #f6f8fc;
++  padding: 10px 20px;
++  overflow-anchor: none;
++}
++.line {
++  margin: 10px 0;
++  display: grid;
++  justify-items: start;
++  gap: 4px;
++}
++.line p {
++  background: white;
++  padding: 10px 14px;
++  border-radius: 14px 14px 14px 2px;
++  max-width: 80%;
++  white-space: pre-wrap;
++}
++.own {
++  justify-items: end;
++}
++.own p {
++  background: var(--blue);
++  color: white;
++  border-radius: 14px 14px 2px 14px;
++}
++@media (max-width: 710px) {
++  .conversations {
++    display: block;
++  }
++  .chosen aside,
++  .conversations > .empty {
++    display: none;
++  }
++  .talk > .row {
++    padding: 10px;
++  }
++}
++</style>
+diff --git a/web/src/Editor.vue b/web/src/Editor.vue
+index 71f5e8b..5b9dab1 100644
+--- a/web/src/Editor.vue
++++ b/web/src/Editor.vue
+@@ -1,6 +1,6 @@
+ <script setup lang="ts">
+ import { reactive, ref } from 'vue'
+-import { UploadCloud } from 'lucide-vue-next'
++import { UploadCloud, X } from 'lucide-vue-next'
+ import { api, categories, qualities, type Item, toast } from './api'
+ import Cover from './Cover.vue'
+ import Modal from './Modal.vue'
+@@ -16,26 +16,46 @@ const form = reactive({
+   price: item?.price,
+   stock: item?.stock ?? 1,
+   location: item?.location || '',
+-  cover: item?.cover || '0',
+   version: item?.version,
+ })
++
++const images = ref<string[]>(item ? [item.cover, ...(item.gallery || [])] : [])
++function add(id: string) {
++  if (images.value.includes(id)) return toast('这张图已添加')
++  if (images.value.length >= 6) return toast('最多选择 6 张图片')
++  images.value.push(id)
++}
++function pin(index: number) {
++  const [picked] = images.value.splice(index, 1)
++  images.value.unshift(picked)
++}
+ async function upload(event: Event) {
+-  const file = (event.target as HTMLInputElement).files?.[0]
+-  if (!file) return
+-  if (file.size > 3 * 1024 * 1024) return toast('请选择 3 MB 以内的图片')
+-  const data = new FormData()
+-  data.append('file', file)
++  const input = event.target as HTMLInputElement
++  const files = Array.from(input.files || [])
++  input.value = ''
++  if (!files.length || busy.value) return
++  if (files.length + images.value.length > 6) return toast('含封面最多 6 张，请减少选择')
++  if (files.some((file) => file.size > 3 * 1024 * 1024)) return toast('请选择每张 3 MB 以内的图片')
+   busy.value = true
+   try {
+-    form.cover = await api<string>('/photos', 'POST', data)
++    for (const file of files) {
++      const data = new FormData()
++      data.append('file', file)
++      add(await api<string>('/photos', 'POST', data))
++    }
+   } finally {
+     busy.value = false
+   }
+ }
+ async function submit() {
++  if (busy.value) return
+   busy.value = true
+   try {
+-    await api(item ? '/items/' + item.id : '/items', item ? 'PUT' : 'POST', form)
++    await api(item ? '/items/' + item.id : '/items', item ? 'PUT' : 'POST', {
++      ...form,
++      cover: images.value[0] || '0',
++      gallery: images.value.slice(1),
++    })
+     emit('saved')
+   } finally {
+     busy.value = false
+@@ -99,12 +119,34 @@ async function submit() {
+         ></textarea>
+       </label>
+       <div class="row">
+-        <Cover class="thumb" :cover="form.cover" />
+         <label class="soft upload"
+-          ><UploadCloud />上传照片<input type="file" accept="image/jpeg,image/png" @change="upload"
++          ><UploadCloud />上传照片 {{ images.length }}/6<input
++            type="file"
++            multiple
++            :disabled="busy || images.length === 6"
++            accept="image/jpeg,image/png"
++            @change="upload"
+         /></label>
+-        <small>JPG / PNG · 3 MB 内</small>
++        <small>JPG / PNG · 每张 3 MB 内</small>
+       </div>
++      <div v-if="images.length" class="photos">
++        <div v-for="(image, i) in images" :key="image">
++          <Cover :cover="image" />
++          <button
++            type="button"
++            class="remove"
++            :aria-label="'移除第 ' + (i + 1) + ' 张图片'"
++            :disabled="busy"
++            @click="images.splice(i, 1)"
++          >
++            <X />
++          </button>
++          <button type="button" class="link" :disabled="!i || busy" @click="pin(i)">
++            {{ i ? '设为封面' : '当前封面' }}
++          </button>
++        </div>
++      </div>
++      <small v-else>未选择图片时，使用默认示例图。</small>
+       <details>
+         <summary>使用示例图</summary>
+         <div class="gallery">
+@@ -112,7 +154,8 @@ async function submit() {
+             v-for="n in 12"
+             type="button"
+             :aria-label="'选择图 ' + n"
+-            @click="form.cover = String(n - 1)"
++            :disabled="busy || images.includes(String(n - 1))"
++            @click="add(String(n - 1))"
+           >
+             <Cover :cover="String(n - 1)" />
+           </button>
+@@ -124,3 +167,34 @@ async function submit() {
+     </form>
+   </Modal>
+ </template>
++
++<style scoped>
++.photos {
++  display: grid;
++  grid-template-columns: repeat(3, 1fr);
++  gap: 8px;
++}
++.photos > div {
++  position: relative;
++  text-align: center;
++}
++.photos .cover {
++  border-radius: 8px;
++}
++.photos .link {
++  padding: 4px;
++}
++.remove {
++  position: absolute;
++  right: 3px;
++  top: 3px;
++  background: #172036cc;
++  color: white;
++  border-radius: 50%;
++  padding: 3px;
++}
++.remove svg {
++  width: 16px;
++  height: 16px;
++}
++</style>
+diff --git a/web/src/Market.vue b/web/src/Market.vue
+index 8d14e0d..ed3b214 100644
+--- a/web/src/Market.vue
++++ b/web/src/Market.vue
+@@ -1,6 +1,8 @@
+ <script setup lang="ts">
+ import { ref, reactive, onMounted } from 'vue'
+ import {
++  Heart,
++  MessageCircle,
+   LayoutGrid,
+   MonitorSmartphone,
+   BookOpen,
+@@ -28,18 +30,26 @@ import {
+   type Page,
+ } from './api'
+ import Cover from './Cover.vue'
++import Carousel from './Carousel.vue'
+ import Modal from './Modal.vue'
+ import Editor from './Editor.vue'
+ import Pager from './Pager.vue'
+ 
+-const { mode, q = '', expireMinutes } = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
+-const emit = defineEmits<{ go: [string]; login: []; changed: [] }>()
++const {
++  mode,
++  q = '',
++  expireMinutes,
++} = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
++const emit = defineEmits<{ go: [string]; chat: [number]; login: []; changed: [] }>()
+ const icons = [LayoutGrid, MonitorSmartphone, BookOpen, Coffee, Volleyball, Bike, Boxes]
+ const tabs = { '': '全部', ...categories }
+ const filters = reactive({ category: '', quality: '', min: '', max: '', sort: 'NEWEST' })
+ const expanded = ref(false)
+ const page = ref<Page<Item>>({ rows: [], total: 0, page: 1, size: 8 })
+ const detail = ref<Item>()
++const browsing = mode === 'market' || mode === 'favorites'
++const saved = ref(false)
++const saving = ref(false)
+ const edit = ref<Item>()
+ const quantity = ref(1)
+ const loading = ref(true)
+@@ -74,7 +84,13 @@ async function load(n = 1) {
+       const rows = await api<Item[]>('/items/hot')
+       result = { rows, total: rows.length, page: 1, size: 6 }
+     } else {
+-      const path = publicView ? '/items' : mode === 'mine' ? '/me/items' : '/admin/items'
++      const path = publicView
++        ? '/items'
++        : mode === 'favorites'
++          ? '/favorites'
++          : mode === 'mine'
++            ? '/me/items'
++            : '/admin/items'
+       result = await api<Page<Item>>(path + '?' + params)
+     }
+     if (current === seq) page.value = result
+@@ -90,10 +106,42 @@ function reset() {
+ }
+ async function inspect(row: Item) {
+   message.value = ''
+-  detail.value = mode === 'market' ? await api<Item>('/items/' + row.id) : row
++  const [item, favorite] = await Promise.all([
++    browsing ? api<Item>('/items/' + row.id) : row,
++    user.value && browsing ? api<boolean>('/favorites/' + row.id) : false,
++  ])
++  saved.value = favorite
++  detail.value = item
+   quantity.value = 1
+   requestId = crypto.randomUUID()
+ }
++async function toggleFavorite(id: number, remove: boolean) {
++  if (!user.value) {
++    detail.value = undefined
++    return emit('login')
++  }
++  if (saving.value) return
++  saving.value = true
++  try {
++    const value = await api<boolean>('/favorites/' + id, remove ? 'DELETE' : 'PUT')
++    if (detail.value?.id === id) saved.value = value
++    if (mode === 'favorites') {
++      if (detail.value?.id === id) detail.value = undefined
++      await load(Math.max(1, page.value.page - (page.value.rows.length === 1 ? 1 : 0)))
++    }
++    toast(value ? '已收藏，降价时会收到通知' : '已移出收藏')
++  } finally {
++    saving.value = false
++  }
++}
++async function contact(id: number) {
++  if (!user.value) {
++    detail.value = undefined
++    return emit('login')
++  }
++  const room = await api<{ id: number }>('/chats?itemId=' + id, 'POST')
++  emit('chat', room.id)
++}
+ async function checkout() {
+   if (!user.value) {
+     detail.value = undefined
+@@ -189,16 +237,32 @@ onMounted(() => load())
+     </form>
+     <p class="muted" v-if="filters.sort === 'HOT'">按成交件数排序，未设置筛选时展示前 6 件。</p>
+   </template>
++  <p v-if="mode === 'favorites'" class="section muted">
++    收藏不占库存。在售商品降价时，你会收到站内通知。
++  </p>
+   <div v-if="loading || failed || !page.rows.length" class="empty">
+     <PackageOpen />
+-    {{ loading ? '加载中…' : failed ? '暂时无法获取列表' : '暂无符合条件的商品' }}
++    {{
++      loading
++        ? '加载中…'
++        : failed
++          ? '暂时无法获取列表'
++          : mode === 'favorites'
++            ? '还没有收藏，在商品详情点一下爱心吧'
++            : '暂无符合条件的商品'
++    }}
+     <button class="link" v-if="!loading" @click="reset">{{ failed ? '重试' : '重新加载' }}</button>
+   </div>
+   <div class="cards" v-else>
+     <article v-for="row in page.rows" :key="row.id">
+-      <button class="product" @click="inspect(row)">
++      <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
++        <PackageOpen />{{ row.title }} · #{{ row.id }}
++      </div>
++      <button v-else class="product" @click="inspect(row)">
+         <div class="image">
+-          <Cover :cover="row.cover" /><span class="tag">{{ qualities[row.quality] }}</span>
++          <Cover :cover="row.cover" /><span class="tag">{{
++            mode === 'favorites' ? '#' + row.id : qualities[row.quality]
++          }}</span>
+         </div>
+         <div class="copy">
+           <h3>{{ row.title }}</h3>
+@@ -209,13 +273,18 @@ onMounted(() => load())
+             >
+             <span v-else class="muted">{{ categories[row.category] }}</span>
+           </div>
+-          <div class="row between meta">
++          <div v-if="mode !== 'favorites'" class="row between meta">
+             <span><MapPin />{{ row.location }}</span
+             ><time>{{ date(row.createdAt) }}</time>
+           </div>
+         </div>
+       </button>
+-      <div v-if="mode !== 'market'" class="actions row">
++      <div v-if="mode === 'favorites'" class="actions row">
++        <button class="link" :disabled="saving" @click="toggleFavorite(row.id, true)">
++          <Heart fill="currentColor" />移出收藏
++        </button>
++      </div>
++      <div v-else-if="mode !== 'market'" class="actions row">
+         <button
+           class="link"
+           v-if="mode === 'mine'"
+@@ -259,7 +328,7 @@ onMounted(() => load())
+   />
+   <Modal v-if="detail" title="商品详情" @close="detail = undefined">
+     <div class="stack detail">
+-      <Cover :cover="detail.cover" />
++      <Carousel :images="[detail.cover, ...(detail.gallery || [])]" />
+       <h2>{{ detail.title }}</h2>
+       <div class="row between">
+         <strong class="price">¥{{ money(detail.price) }}</strong>
+@@ -267,7 +336,18 @@ onMounted(() => load())
+       </div>
+       <p>{{ detail.description }}</p>
+       <div class="muted row"><MapPin />{{ detail.location }} · 卖家 #{{ detail.sellerId }}</div>
+-      <template v-if="mode === 'market' && user?.id !== detail.sellerId && detail.stock">
++      <div v-if="browsing && user?.id !== detail.sellerId" class="row">
++        <button
++          class="soft grow"
++          :aria-pressed="saved"
++          :disabled="saving"
++          @click="toggleFavorite(detail.id, saved)"
++        >
++          <Heart :fill="saved ? 'currentColor' : 'none'" />{{ saved ? '已收藏' : '收藏' }}
++        </button>
++        <button class="soft grow" @click="contact(detail.id)"><MessageCircle />私聊卖家</button>
++      </div>
++      <template v-if="browsing && user?.id !== detail.sellerId && detail.stock">
+         <form @submit.prevent="checkout" class="stack">
+           <label
+             >购买数量<input
+@@ -280,10 +360,14 @@ onMounted(() => load())
+           /></label>
+           <small>
+             校内面交，当面验货付款。
+-            <template v-if="expireMinutes">卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template>
++            <template v-if="expireMinutes"
++              >卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template
++            >
+           </small>
+           <button class="primary" :disabled="busy">
+-            <ShoppingBag />{{ user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买' }}
++            <ShoppingBag />{{
++              user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买'
++            }}
+           </button>
+         </form>
+       </template>
+diff --git a/web/src/MeetingPanel.vue b/web/src/MeetingPanel.vue
+new file mode 100644
+index 0000000..7e70e0a
+--- /dev/null
++++ b/web/src/MeetingPanel.vue
+@@ -0,0 +1,121 @@
++<script setup lang="ts">
++import { ref } from 'vue'
++import { CalendarClock } from 'lucide-vue-next'
++import { api, user, toast, type Order } from './api'
++import Modal from './Modal.vue'
++
++const { order } = defineProps<{ order: Order }>()
++const emit = defineEmits<{ changed: [] }>()
++const editing = ref(false)
++const busy = ref(false)
++const place = ref('')
++const time = ref('')
++const path = '/orders/' + order.id + '/meeting'
++
++// datetime-local 没有时区。页面与站内通知约定统一使用北京时间。
++function localTime(ms: number) {
++  return new Date(ms + 8 * 3600000).toISOString().slice(0, 16)
++}
++function edit() {
++  place.value = order.meeting?.place || order.location
++  const current = order.meeting?.meetAt || 0
++  time.value = localTime(current > Date.now() ? current : Date.now() + 3600000)
++  editing.value = true
++}
++async function save(confirm: boolean) {
++  if (busy.value) return
++  busy.value = true
++  const version = order.meeting?.version || 0
++  try {
++    if (confirm) await api(path + '?version=' + version, 'PATCH')
++    else
++      await api(path, 'PUT', {
++        meetAt: Date.parse(time.value + ':00+08:00'),
++        place: place.value,
++        version,
++      })
++    editing.value = false
++    emit('changed')
++    toast(confirm ? '已确认面交安排' : '已通知对方确认面交安排')
++  } finally {
++    busy.value = false
++  }
++}
++</script>
++
++<template>
++  <div class="meeting row">
++    <CalendarClock />
++    <div class="grow" v-if="order.meeting">
++      <strong>{{
++        order.meeting.confirmed
++          ? '面交已约定'
++          : order.meeting.proposedBy === user?.id
++            ? '等待对方确认'
++            : '对方邀请你确认'
++      }}</strong>
++      <p>
++        {{ localTime(order.meeting.meetAt).replace('T', ' ') }}（北京时间） ·
++        {{ order.meeting.place }}
++      </p>
++    </div>
++    <div v-else class="grow">约好时间地点，再当面验货</div>
++    <button
++      v-if="order.meeting && !order.meeting.confirmed && order.meeting.proposedBy !== user?.id"
++      class="primary"
++      :disabled="busy"
++      @click="save(true)"
++    >
++      确认预约
++    </button>
++    <button class="soft" :disabled="busy" @click="edit">
++      {{ order.meeting ? '改约' : '预约面交' }}
++    </button>
++  </div>
++  <Modal
++    v-if="editing"
++    :title="order.meeting ? '修改面交安排' : '预约面交'"
++    @close="editing = false"
++  >
++    <form class="stack" @submit.prevent="save(false)">
++      <strong>{{ order.title }} · 订单 #{{ order.id }}</strong>
++      <label
++        >面交时间（北京时间）<input
++          type="datetime-local"
++          v-model="time"
++          required
++          :min="localTime(Date.now() + 60000)"
++          :max="localTime(Date.now() + 30 * 86400000)"
++      /></label>
++      <label
++        >面交地点<input v-model.trim="place" required maxlength="48" placeholder="如图书馆南门"
++      /></label>
++      <small>限未来 30 天内的校内公共场所。提交后，双方以最新确认的安排为准。</small>
++      <button class="primary" :disabled="busy">
++        {{ order.meeting ? '发送改约请求' : '发送预约' }}
++      </button>
++    </form>
++  </Modal>
++</template>
++<style scoped>
++.meeting {
++  width: 100%;
++  background: #f3f6ff;
++  border-radius: 12px;
++  padding: 12px 16px;
++  color: #254291;
++  flex-wrap: wrap;
++  font-size: 14px;
++}
++.meeting p {
++  color: #4a5975;
++}
++@media (max-width: 640px) {
++  .meeting {
++    padding: 12px;
++  }
++  .meeting .grow {
++    flex-basis: 70%;
++  }
++}
++</style>
+diff --git a/web/src/api.ts b/web/src/api.ts
+index 14e76f4..2753134 100644
+--- a/web/src/api.ts
++++ b/web/src/api.ts
+@@ -9,6 +9,7 @@ export interface Account {
+   enabled: boolean
+ }
+ export interface Item {
++  gallery?: string[]
+   id: number
+   sellerId: number
+   title: string
+@@ -24,7 +25,15 @@ export interface Item {
+   createdAt: number
+   sales: number
+ }
++export interface Meeting {
++  proposedBy:number
++  meetAt:number
++  place:string
++  confirmed:boolean
++  version:number
++}
+ export interface Order {
++  meeting?: Meeting
+   id: number
+   buyerId: number
+   sellerId: number
+diff --git a/web/src/style.css b/web/src/style.css
+index df839c0..ff5d56e 100644
+--- a/web/src/style.css
++++ b/web/src/style.css
+@@ -652,7 +652,7 @@ summary {
+     gap: 16px;
+   }
+ }
+-@media (max-width: 870px) {
++@media (max-width: 1000px) {
+   .topbar {
+     flex-wrap: wrap;
+     padding: 14px 0;
+@@ -662,6 +662,8 @@ summary {
+     width: 100%;
+     order: 3;
+   }
++}
++@media (max-width: 870px) {
+   .cards {
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
+@@ -851,3 +853,28 @@ summary {
+     display: none;
+   }
+ }
++
++.order-actions {
++  flex-wrap: wrap;
++  justify-content: flex-end;
++}
++@media (max-width: 540px) {
++  nav {
++    order: 3;
++    width: 100%;
++    justify-content: space-around;
++  }
++  nav button:first-child {
++    display: inline-flex;
++  }
++  .topbar .search {
++    order: 2;
++    height: 38px;
++  }
++  .topbar .brand {
++    margin: auto;
++  }
++  .order-actions {
++    gap: 6px;
++  }
++}
+diff --git a/web/src/useChat.ts b/web/src/useChat.ts
+new file mode 100644
+index 0000000..7db71eb
+--- /dev/null
++++ b/web/src/useChat.ts
+@@ -0,0 +1,58 @@
++import { ref, watch } from 'vue'
++import { user } from './api'
++
++// 第一帧鉴权，不把登录令牌拼到地址中。刷新信号可以合并，消息正文由受保护的接口读取。
++export function useChat() {
++  const signal = ref(0)
++  const online = ref(false)
++  watch(
++    () => user.value?.id,
++    (id, _, cleanup) => {
++      if (!id) return
++      let socket: WebSocket
++      let retry: number
++      let disposed = false
++      let delay = 1000
++      function connect() {
++        const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
++        socket = new WebSocket(scheme + '//' + location.host + '/ws/chat')
++        socket.onopen = () => {
++          if (!disposed) socket.send(sessionStorage.getItem('ct-token') || '')
++        }
++        socket.onmessage = (event) => {
++          if (disposed) return
++          if (event.data === 'ready') {
++            online.value = true
++            delay = 1000
++          }
++          signal.value++
++        }
++        socket.onclose = () => {
++          if (disposed) return
++          online.value = false
++          retry = window.setTimeout(connect, delay)
++          delay = Math.min(30000, delay * 2)
++        }
++      }
++      function visible() {
++        if (!document.hidden) signal.value++
++      }
++      const heartbeat = window.setInterval(() => {
++        if (online.value && socket.readyState === WebSocket.OPEN) socket.send('ping')
++        else visible()
++      }, 20000)
++      document.addEventListener('visibilitychange', visible)
++      connect()
++      cleanup(() => {
++        disposed = true
++        online.value = false
++        clearTimeout(retry)
++        clearInterval(heartbeat)
++        document.removeEventListener('visibilitychange', visible)
++        socket.close()
++      })
++    },
++    { immediate: true },
++  )
++  return { signal, online }
++}
+diff --git a/web/vite.config.ts b/web/vite.config.ts
+index 8ed430f..6d48754 100644
+--- a/web/vite.config.ts
++++ b/web/vite.config.ts
+@@ -5,6 +5,7 @@ export default defineConfig({
+   plugins: [vue()],
+   server: {
+     proxy: {
++      '/ws': { target: 'ws://127.0.0.1:18081', ws: true },
+       '/api': 'http://127.0.0.1:18081',
+       '/docs': 'http://127.0.0.1:18081',
+       '/swagger-ui': 'http://127.0.0.1:18081',

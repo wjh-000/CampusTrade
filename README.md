@@ -1,10 +1,19 @@
 # CampusTrade ｜ 校园二手交易平台
 
-面向校园线下面交的全栈项目。卖家发布闲置，买家下单预留库存，卖家接单后双方约定面交，最后由买家确认收货。平台负责订单、库存和通知，交易双方线下付款。
+面向校园线下面交的全栈项目。卖家上传多张实拍图，买家收藏等降价、私聊问成色，再下单预留库存。接单后双方约时间和地点，线下验货付款，最后由买家确认收货。
 
 **Java 17 · Spring Boot 3 · Vue 3 · MySQL 8 · Redis**
 
 [快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/schema.sql) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
+
+## 第一阶段 · 从看图到约好面交
+
+| 试一试 | 可讲清楚的设计 | 关键代码 |
+| --- | --- | --- |
+| 收藏商品，切到卖家降价 | 收藏不占库存，改价和写通知一起成功或回滚 | [FavoriteMapper](src/main/java/cn/campustrade/mapper/FavoriteMapper.java) |
+| 在商品页发私信，从订单继续聊 | 两个入口复用会话，消息入库后通过 WebSocket 提示刷新。支持未读数、已读回执和历史翻页 | [ChatService](src/main/java/cn/campustrade/chat/ChatService.java) · [ChatSocket](src/main/java/cn/campustrade/chat/ChatSocket.java) |
+| 约图书馆面交，再改到教学楼 | 新提议需对方确认。版本号阻止旧页面错误确认，订单原地点保留 | [MeetingService](src/main/java/cn/campustrade/order/MeetingService.java) |
+| 上传多张照片并更换封面 | 每件最多 6 张，检查照片归属，按比例缩小大图，键盘或滑动切图 | [PhotoController](src/main/java/cn/campustrade/catalog/PhotoController.java) · [Carousel](web/src/Carousel.vue) |
 
 ## 一辆自行车，八个人同时下单
 
@@ -25,8 +34,9 @@
 | 使用者 | 主要操作 |
 | --- | --- |
 | 访客与注册用户 | 浏览分类、搜索商品、筛选价格、排序分页、查看详情、注册登录和修改资料 |
-| 买家 | 下单、查看我买到的、取消订单、确认收货和查看通知 |
-| 卖家 | 发布图片和商品、编辑、下架、查看我卖出的、接单和取消 |
+| 买卖双方 | 文字私聊、预约、确认与改约，接收变更提醒 |
+| 买家 | 收藏、接收降价提醒、下单、查看我买到的、取消订单、确认收货和查看通知 |
+| 卖家 | 上传多图、设置封面、发布商品、编辑、下架、查看我卖出的、接单和取消 |
 | 管理员 | 管理用户和商品、查看订单、取消进行中的订单 |
 
 ```mermaid
@@ -51,6 +61,7 @@ stateDiagram-v2
 | 层次 | 技术与用途 |
 | --- | --- |
 | 前端 | Vue 3、TypeScript、Vite。构建后的网页由 Spring Boot 提供 |
+| 即时消息 | Jakarta WebSocket 维护浏览器长连接，HTTP 接口校验身份、读写私信。当前按单个应用实例设计 |
 | 接口与认证 | Java 17、Spring Boot 3、Spring MVC、Spring Security、JWT、BCrypt。身份认证与订单归属校验分开处理 |
 | 数据与缓存 | MyBatis-Plus、MySQL 8、Redis。本地演示使用 H2 文件库和 Caffeine 进程内缓存 |
 | 测试与交付 | JUnit 5、MockMvc、Maven Wrapper、OpenAPI、Swagger UI、Docker Compose |
@@ -81,12 +92,13 @@ cd CampusTrade
 
 启动后访问 [校园市集](http://127.0.0.1:18081/) 或 [Swagger UI](http://127.0.0.1:18081/docs)。`GET /readyz` 返回 204 表示应用已就绪。若 18081 已占用，可在构建后执行 `java -jar target/campus-trade.jar --server.port=18082`，浏览器端口相应换成 18082。
 
-**三分钟演示**　首次启动会生成 12 件商品。使用本地买家 `buyer` 下单，切换卖家 `seller` 在「我卖出的」接单，再切回买家确认收货。另下一单后取消，检查库存和消息。演示管理员为 `admin`，三个演示账号的密码均为 `Campus@123`。仅在本机使用演示账号和示例数据。
+**三分钟演示**　首次启动有 12 件商品。用两个独立浏览器窗口分别登录 `buyer` 和 `seller`。买家收藏耳机并私聊卖家，卖家在「我的发布」降价，买家到「消息 → 交易通知」核对，再从收藏下单。卖家到「我卖出的」接单并提议面交，买家刷新订单、确认预约，验货后单独确认收货。另下一单后取消，检查库存和消息。演示管理员为 `admin`，三个演示账号的密码均为 `Campus@123`。仅在本机使用演示账号和示例数据。
 
 ## 运行测试与部署
 
-- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第 32 轮完整回归在本地通过 195 项测试，详见[验收记录](docs/05-验收与接口.md)。
+- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第一阶段完整回归在本地通过 204 项测试，详见[验收记录](docs/05-验收与接口.md)。
 - 在独立演示库运行 `python scripts/smoke.py 18081`，脚本会创建测试账号、订单和商品。请用实际服务端口替换 18081。
+- [浏览器验收脚本](scripts/phase-one.cjs) 使用独立的买卖双方窗口。复现方法见[运行与部署手册](docs/运行与部署.md)。
 - 使用 MySQL 8 和 Redis 时，可在 PowerShell 执行下面的 Docker Compose 命令。脚本会创建本机密钥文件，数据库与缓存使用独立容器。环境变量、超时配置和排错方法见[运行与部署手册](docs/运行与部署.md)。
 
 ```powershell

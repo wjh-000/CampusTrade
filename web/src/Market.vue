@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import {
+  Heart,
+  MessageCircle,
   LayoutGrid,
   MonitorSmartphone,
   BookOpen,
@@ -28,18 +30,26 @@ import {
   type Page,
 } from './api'
 import Cover from './Cover.vue'
+import Carousel from './Carousel.vue'
 import Modal from './Modal.vue'
 import Editor from './Editor.vue'
 import Pager from './Pager.vue'
 
-const { mode, q = '', expireMinutes } = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
-const emit = defineEmits<{ go: [string]; login: []; changed: [] }>()
+const {
+  mode,
+  q = '',
+  expireMinutes,
+} = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
+const emit = defineEmits<{ go: [string]; chat: [number]; login: []; changed: [] }>()
 const icons = [LayoutGrid, MonitorSmartphone, BookOpen, Coffee, Volleyball, Bike, Boxes]
 const tabs = { '': '全部', ...categories }
 const filters = reactive({ category: '', quality: '', min: '', max: '', sort: 'NEWEST' })
 const expanded = ref(false)
 const page = ref<Page<Item>>({ rows: [], total: 0, page: 1, size: 8 })
 const detail = ref<Item>()
+const browsing = mode === 'market' || mode === 'favorites'
+const saved = ref(false)
+const saving = ref(false)
 const edit = ref<Item>()
 const quantity = ref(1)
 const loading = ref(true)
@@ -74,7 +84,13 @@ async function load(n = 1) {
       const rows = await api<Item[]>('/items/hot')
       result = { rows, total: rows.length, page: 1, size: 6 }
     } else {
-      const path = publicView ? '/items' : mode === 'mine' ? '/me/items' : '/admin/items'
+      const path = publicView
+        ? '/items'
+        : mode === 'favorites'
+          ? '/favorites'
+          : mode === 'mine'
+            ? '/me/items'
+            : '/admin/items'
       result = await api<Page<Item>>(path + '?' + params)
     }
     if (current === seq) page.value = result
@@ -90,9 +106,41 @@ function reset() {
 }
 async function inspect(row: Item) {
   message.value = ''
-  detail.value = mode === 'market' ? await api<Item>('/items/' + row.id) : row
+  const [item, favorite] = await Promise.all([
+    browsing ? api<Item>('/items/' + row.id) : row,
+    user.value && browsing ? api<boolean>('/favorites/' + row.id) : false,
+  ])
+  saved.value = favorite
+  detail.value = item
   quantity.value = 1
   requestId = crypto.randomUUID()
+}
+async function toggleFavorite(id: number, remove: boolean) {
+  if (!user.value) {
+    detail.value = undefined
+    return emit('login')
+  }
+  if (saving.value) return
+  saving.value = true
+  try {
+    const value = await api<boolean>('/favorites/' + id, remove ? 'DELETE' : 'PUT')
+    if (detail.value?.id === id) saved.value = value
+    if (mode === 'favorites') {
+      if (detail.value?.id === id) detail.value = undefined
+      await load(Math.max(1, page.value.page - (page.value.rows.length === 1 ? 1 : 0)))
+    }
+    toast(value ? '已收藏，降价时会收到通知' : '已移出收藏')
+  } finally {
+    saving.value = false
+  }
+}
+async function contact(id: number) {
+  if (!user.value) {
+    detail.value = undefined
+    return emit('login')
+  }
+  const room = await api<{ id: number }>('/chats?itemId=' + id, 'POST')
+  emit('chat', room.id)
 }
 async function checkout() {
   if (!user.value) {
@@ -189,16 +237,32 @@ onMounted(() => load())
     </form>
     <p class="muted" v-if="filters.sort === 'HOT'">按成交件数排序，未设置筛选时展示前 6 件。</p>
   </template>
+  <p v-if="mode === 'favorites'" class="section muted">
+    收藏不占库存。在售商品降价时，你会收到站内通知。
+  </p>
   <div v-if="loading || failed || !page.rows.length" class="empty">
     <PackageOpen />
-    {{ loading ? '加载中…' : failed ? '暂时无法获取列表' : '暂无符合条件的商品' }}
+    {{
+      loading
+        ? '加载中…'
+        : failed
+          ? '暂时无法获取列表'
+          : mode === 'favorites'
+            ? '还没有收藏，在商品详情点一下爱心吧'
+            : '暂无符合条件的商品'
+    }}
     <button class="link" v-if="!loading" @click="reset">{{ failed ? '重试' : '重新加载' }}</button>
   </div>
   <div class="cards" v-else>
     <article v-for="row in page.rows" :key="row.id">
-      <button class="product" @click="inspect(row)">
+      <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
+        <PackageOpen />{{ row.title }} · #{{ row.id }}
+      </div>
+      <button v-else class="product" @click="inspect(row)">
         <div class="image">
-          <Cover :cover="row.cover" /><span class="tag">{{ qualities[row.quality] }}</span>
+          <Cover :cover="row.cover" /><span class="tag">{{
+            mode === 'favorites' ? '#' + row.id : qualities[row.quality]
+          }}</span>
         </div>
         <div class="copy">
           <h3>{{ row.title }}</h3>
@@ -209,13 +273,18 @@ onMounted(() => load())
             >
             <span v-else class="muted">{{ categories[row.category] }}</span>
           </div>
-          <div class="row between meta">
+          <div v-if="mode !== 'favorites'" class="row between meta">
             <span><MapPin />{{ row.location }}</span
             ><time>{{ date(row.createdAt) }}</time>
           </div>
         </div>
       </button>
-      <div v-if="mode !== 'market'" class="actions row">
+      <div v-if="mode === 'favorites'" class="actions row">
+        <button class="link" :disabled="saving" @click="toggleFavorite(row.id, true)">
+          <Heart fill="currentColor" />移出收藏
+        </button>
+      </div>
+      <div v-else-if="mode !== 'market'" class="actions row">
         <button
           class="link"
           v-if="mode === 'mine'"
@@ -259,7 +328,7 @@ onMounted(() => load())
   />
   <Modal v-if="detail" title="商品详情" @close="detail = undefined">
     <div class="stack detail">
-      <Cover :cover="detail.cover" />
+      <Carousel :images="[detail.cover, ...(detail.gallery || [])]" />
       <h2>{{ detail.title }}</h2>
       <div class="row between">
         <strong class="price">¥{{ money(detail.price) }}</strong>
@@ -267,7 +336,18 @@ onMounted(() => load())
       </div>
       <p>{{ detail.description }}</p>
       <div class="muted row"><MapPin />{{ detail.location }} · 卖家 #{{ detail.sellerId }}</div>
-      <template v-if="mode === 'market' && user?.id !== detail.sellerId && detail.stock">
+      <div v-if="browsing && user?.id !== detail.sellerId" class="row">
+        <button
+          class="soft grow"
+          :aria-pressed="saved"
+          :disabled="saving"
+          @click="toggleFavorite(detail.id, saved)"
+        >
+          <Heart :fill="saved ? 'currentColor' : 'none'" />{{ saved ? '已收藏' : '收藏' }}
+        </button>
+        <button class="soft grow" @click="contact(detail.id)"><MessageCircle />私聊卖家</button>
+      </div>
+      <template v-if="browsing && user?.id !== detail.sellerId && detail.stock">
         <form @submit.prevent="checkout" class="stack">
           <label
             >购买数量<input
@@ -280,10 +360,14 @@ onMounted(() => load())
           /></label>
           <small>
             校内面交，当面验货付款。
-            <template v-if="expireMinutes">卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template>
+            <template v-if="expireMinutes"
+              >卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template
+            >
           </small>
           <button class="primary" :disabled="busy">
-            <ShoppingBag />{{ user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买' }}
+            <ShoppingBag />{{
+              user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买'
+            }}
           </button>
         </form>
       </template>

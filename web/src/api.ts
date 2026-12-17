@@ -9,6 +9,7 @@ export interface Account {
   enabled: boolean
 }
 export interface Item {
+  gallery?: string[]
   id: number
   sellerId: number
   title: string
@@ -24,7 +25,15 @@ export interface Item {
   createdAt: number
   sales: number
 }
+export interface Meeting {
+  proposedBy:number
+  meetAt:number
+  place:string
+  confirmed:boolean
+  version:number
+}
 export interface Order {
+  meeting?: Meeting
   id: number
   buyerId: number
   sellerId: number

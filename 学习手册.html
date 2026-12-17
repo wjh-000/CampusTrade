@@ -37,12 +37,23 @@ table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;borde
 </tr>
 <tr>
 <td>管理员</td>
-<td>查看全站数据、停用普通账号、封禁商品、取消未结束的订单</td>
+<td>查看用户、商品和订单列表，停用普通账号、封禁商品、取消未结束的订单</td>
 <td>不能从管理端替买家确认收货，不能回退已完成的订单</td>
 </tr>
 </tbody>
 </table>
 <p>买家和卖家是<strong>相对某一笔订单的身份</strong>。账号 buyer 和 seller 只是为了练习，普通账号都可以扮演两种身份。学校和校区由用户填写，没有学校认证或自动同校隔离。</p>
+<h2>第一阶段 · 用两个窗口约一次图书馆面交</h2>
+<p>用普通窗口登录「买家」，再用独立的隐私窗口登录「卖家」。两边分别保留自己的登录状态，切换窗口就能看见对方的操作。</p>
+<ol>
+<li><strong>先看图。</strong> 卖家点「发布闲置」，选一张正面照、一张磨损处的特写，点「设为封面」调整首图。示例图也可以练习。买家打开详情，用缩略图、左右按钮或手机滑动查看。每件商品含封面最多 6 张，每张 JPG 或 PNG 不超过 3 MB。</li>
+<li><strong>先收藏，再决定。</strong> 买家在详情点「收藏」。请卖家在「我的发布」把价格从 56 元改成 45 元。买家打开「消息 → 交易通知」，看到降价后回「收藏」核对最新价格。涨价、同价保存、无库存和下架期间的降价都不发这条通知。收藏不会占住最后一件，移出后就不再接收后续提醒。</li>
+<li><strong>问清成色。</strong> 点「私聊卖家」问“有划痕吗？”卖家在「消息 → 私信」回复。打开会话后对方能看到已读。退出登录时收到的消息会保留，重新登录后可查看。下单后即使商品售罄，订单上的「联系对方」仍能进入同一段对话。</li>
+<li><strong>约时间。</strong> 卖家接单后，任意一方可点「预约面交」，选未来 30 天内的北京时间，填图书馆北门。另一方在订单页点「刷新」后确认预约。临时换到南门，点「改约」，对方收到站内提醒，需重新确认。旧的确认按钮失效时先刷新，再看清地点。</li>
+<li><strong>分清两次确认。</strong> 确认预约只是说好见面。双方也可直接约好后线下交易。只有买家验货付款后点「确认收货」，交易才完成。取消订单后不能继续约时间。</li>
+</ol>
+<p><strong>为什么有时出现两个地点？</strong> 下单时的地点像收据上的原始记录，方便事后核对。预约栏是当前协商的安排。页面写着“等待对方确认”时，还需要对方同意。</p>
+<p><strong>三种容易混淆的提醒</strong>　降价和改约进「交易通知」，页面定期更新角标，点开列表或刷新看详情。聊天走「私信」，WebSocket 是浏览器和服务器之间保持打开的连接，让服务器能及时通知浏览器取新消息。预约提醒在提出、改约、确认时触发，当前没有短信和出发前闹钟。</p>
 <h2>跟着做一次，约五分钟</h2>
 <ol>
 <li>双击项目中的 <code>run.cmd</code>，等待启动完成，打开首页。点击右上角「登录」→「买家」。如果用真实 MySQL 配置，请分别注册两个人，先由其中一个发布物品。</li>
@@ -1416,7 +1427,7 @@ WHERE id=#{id} AND status='ACTIVE' AND price=#{price} AND stock&gt;=#{qty}
 </tr>
 <tr>
 <td><code>setInterval/clearInterval</code>、<code>setTimeout/clearTimeout</code></td>
-<td>15 秒轮询未读数，提示约 3.4 秒后消失。轮询并非实时推送，查看具体消息需刷新</td>
+<td>每 15 秒查未读总数，提示约 3.4 秒后消失。交易通知可手动刷新，私信另有 WebSocket 提醒，见第 45 节</td>
 </tr>
 <tr>
 <td><code>async / await / Promise</code>、<code>try/finally</code></td>
@@ -3358,8 +3369,149 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <h3>公开、许可与贡献</h3>
 <p>公开仓库解决可见性问题。开源许可证说明使用、修改和再分发的条件。CampusTrade 当前未为整个项目选定 LICENSE 文件。第三方库和资源仍要分别确认许可。团队合作通常通过分支提交修改，再使用 Pull Request 让同伴审查变更。直接推送到个人仓库主分支也应保留小提交、回归测试和远端核对。</p>
 <p>参考 <a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository">GitHub 仓库许可说明</a> 和 <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages 静态站点说明</a>。静态托管可以展示网页文件，Spring Boot 接口、数据库和 Redis 仍需各自的运行环境。</p>
+<h2>44. 第一阶段 · 收藏与降价提醒</h2>
+<table>
+<thead>
+<tr>
+<th>读代码时找什么</th>
+<th>零基础解释与选择理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>favorite</code> 表与 <code>UNIQUE(user_id,item_id)</code></td>
+<td>一行代表一个人对一件商品的收藏。联合唯一约束表示这两个编号合起来不能重复。另建以商品编号开头的索引，方便反过来找收藏者</td>
+</tr>
+<tr>
+<td><code>PUT</code>、<code>DELETE</code> 与 <code>@AuthenticationPrincipal</code></td>
+<td>指定“我要收藏”或“我要移除”，连续操作结果相同，称为幂等。当前用户由登录系统提供，前端不能填别人的编号</td>
+</tr>
+<tr>
+<td><code>FavoriteController.save/remove</code> 和 <code>items.lock</code></td>
+<td>改价和收藏都先锁同一件商品。谁先拿到锁，谁先处理。收藏从来不调用扣库存方法</td>
+</tr>
+<tr>
+<td><code>CatalogService.save</code>、<code>BigDecimal.compareTo</code></td>
+<td>在赋新值前记住旧价。只比较金额大小，29.90 改成 29.9 不算降价。还要检查状态和库存</td>
+</tr>
+<tr>
+<td><code>INSERT … SELECT</code> 与 <code>@Transactional</code></td>
+<td>一次 SQL 选出收藏者并写入通知。事务像一张共同提交的清单，改价、附图和提醒中有一步失败，之前的写入就撤销。收藏量很大时要考虑异步分批和去重</td>
+</tr>
+<tr>
+<td><code>CASE WHEN</code>、<code>LIMIT</code>、<code>OFFSET</code></td>
+<td>分别负责下架时遮住具体字段、限制每页数量和跳过前面的条目。下架后仍可移出。收藏状态属于个人，不能塞进公共商品缓存</td>
+</tr>
+</tbody>
+</table>
+<p><strong>练习</strong>　收藏一件 56 元商品。卖家依次保存 56、60、45 元。只应收到一次提醒，内容从 60 降至 45。通知是当时的记录，真正结算时还会检查数据库里的价格。</p>
+<h2>45. 第一阶段 · 私信从发送到已读</h2>
+<p><code>ChatPanel.send → ChatController → ChatService.send → ChatMapper → 事务提交 → ChatSocket.afterCommit → useChat → ChatPanel.refresh</code></p>
+<table>
+<thead>
+<tr>
+<th>知识点与代码</th>
+<th>在这一步解决什么问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>chat_room</code>、<code>chat_message</code>、<code>last_id</code></td>
+<td>一个会话对应多条消息。商品编号和买家编号决定会话，卖家从商品或订单中确定。最新消息编号用于摘要和排序，没发过消息的空会话不会占用对方列表</td>
+</tr>
+<tr>
+<td><code>member</code>、<code>summary</code> 与 <code>JOIN</code></td>
+<td>联表查询把会话、昵称、商品和最新消息放在一起。读写都限制在两位参与者内。无关账号得到 404，避免通过遍历编号判断某段对话是否存在</td>
+</tr>
+<tr>
+<td><code>@NotBlank</code>、<code>@Size</code>、<code>strip</code> 与 Vue 双花括号</td>
+<td>拒绝空白，正文最多 500 个字符，去头尾空白，页面按普通文本显示。连接提示不携带正文</td>
+</tr>
+<tr>
+<td><code>requestId</code> 与 <code>crypto.randomUUID()</code></td>
+<td>浏览器给一次发送生成唯一标识。网络重试沿用原号。锁住会话后查同一发件人的旧记录，同内容返回原消息，换内容报冲突。数据库再用三列唯一键兜底</td>
+</tr>
+<tr>
+<td><code>before</code> 与 <code>through</code></td>
+<td>前者是向前翻页的起点，SQL 查比它小的编号，多查一条判断还有没有下一页，取 30 条后反转为正序。后者是已读截止点，只更新自己收到的消息，避免把刚到的新消息也标成已读</td>
+</tr>
+<tr>
+<td><code>ServletContextInitializer</code>、<code>ServerEndpointConfig</code>、<code>Endpoint</code></td>
+<td>应用启动时把 <code>/ws/chat</code> 注册给内嵌 Tomcat，一条连接对应一次打开、接收和关闭的生命周期。<code>ObjectProvider</code> 在真正用到解码器或账号查询时再获取它们</td>
+</tr>
+<tr>
+<td><code>JwtDecoder</code>、<code>ver</code>、<code>expires</code></td>
+<td>第一条数据发送登录令牌。服务器验签、核对账号启用状态、令牌版本和到期时间。地址栏不带令牌。网页用 HTTPS 时走加密连接 WSS</td>
+</tr>
+<tr>
+<td><code>ConcurrentHashMap</code> 与 <code>Session</code></td>
+<td>能安全应对多个线程同时访问的表。按连接登记，因此同一账号可开多个窗口。连接关闭就移除。当前表只在本机进程内，多台服务需额外转发事件</td>
+</tr>
+<tr>
+<td><code>ApplicationEventPublisher</code> 与 <code>@TransactionalEventListener</code></td>
+<td>业务先发布变化事件，监听器默认等数据库提交成功再异步发送 <code>sync</code> 提示，减少对方收到提示却读不到消息的情况。断线时数据库仍保留记录</td>
+</tr>
+<tr>
+<td><code>watch</code>、清理回调、<code>visibilitychange</code></td>
+<td>Vue 观察登录账号变化。切换账号后清理旧连接、重试计时器和页面监听。标签重新可见时取最新数据，防止隐藏窗口自动读掉新消息</td>
+</tr>
+<tr>
+<td><code>setInterval</code> 和 <code>setTimeout</code></td>
+<td>每 20 秒发一次心跳保持连接。断线时逐次延长重连间隔，最长 30 秒。连接恢复或暂时不可用时重新读库，避免只依赖某一次推送</td>
+</tr>
+<tr>
+<td><code>defineModel</code>、<code>nextTick</code>、<code>scrollHeight</code></td>
+<td>父子组件共享选中的会话编号，等页面渲染完再滚动到底部。向上翻页前后比较高度，尽量保持阅读位置</td>
+</tr>
+</tbody>
+</table>
+<h2>46. 第一阶段 · 为什么要给预约编号</h2>
+<p>两人都看到北门，版本是 1。卖家先改成南门，版本变成 2。买家的旧页面仍拿着 1，点击确认会得到 409，表示当前数据与操作时的预期冲突。重新加载后才能决定是否确认南门。</p>
+<ul>
+<li><code>MeetingService.participant</code> 先用 <code>SELECT … FOR UPDATE</code> 锁住订单，检查参与人和待面交状态。锁让同一时刻只能有一方进入关键写入步骤。版本号负责识别很早以前打开的旧页面。二者解决不同问题。</li>
+<li><code>meeting.order_id</code> 同时是主键和外键，一单最多一份当前方案，并且必须对应真实订单。<code>proposed_by</code> 标明谁提出，只有另一方可确认。提议、改约和确认都增加版本，收货和取消仍走原订单规则。</li>
+<li><code>datetime-local</code> 只表示日历上选的日期和时间。前端明确补上 <code>+08:00</code>，转成从 1970 年起累计的毫秒数。服务端用 <code>Duration.ofDays(30)</code> 检查范围，用 <code>Instant</code> 和 <code>ZoneId</code> 生成北京时间通知。</li>
+<li><code>@TableField(exist=false)</code> 表示这个字段用于返回页面，订单表里没有这一列。<code>Collectors.toMap</code> 将当前页待面交订单按编号整理，<code>selectByIds</code> 一次查齐预约，减少逐条查库。</li>
+<li><code>CyclicBarrier</code> 像起跑线，两个测试线程同时发起预约。两个响应中应有一个 200 和一个 409，取消后再确认也应被拒绝。</li>
+</ul>
+<h2>47. 第一阶段 · 一张封面加五张附图</h2>
+<table>
+<thead>
+<tr>
+<th>知识点</th>
+<th>使用方法和边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>multiple</code>、<code>FileList</code>、<code>FormData</code>、<code>for…of</code></td>
+<td>允许多选，将每个文件按选择顺序交给原上传接口，一次上传一张，便于继续沿用 3 MB 限制</td>
+</tr>
+<tr>
+<td><code>ImageIO</code>、<code>BufferedImage</code>、<code>Graphics2D</code></td>
+<td>先识别真实格式并检查 1200 万像素上限，再解码。长边大于 1600 像素时等比缩小，插值算法决定新像素颜色。保留透明通道，释放绘图资源并重新编码。缩放不保证每个文件字节数一定降低</td>
+</tr>
+<tr>
+<td><code>@Size(max=5)</code>、<code>List&lt;@NotNull …&gt;</code>、<code>HashSet</code></td>
+<td>限制附图数量、校验每个编号并去重。把封面也纳入检查。用 <code>owner_id</code> 和 <code>IN</code> 一次验证所有上传照片的归属，示例图用 0–11</td>
+</tr>
+<tr>
+<td><code>item_image</code>、<code>position_no</code> 和 <code>&lt;foreach&gt;</code></td>
+<td>按商品与顺序编号存附图，封面仍在原字段。旧表单省略 gallery 时保留附图，传空数组才清空。多件商品批量查图，公共列表只读封面，详情有完整相册</td>
+</tr>
+<tr>
+<td><code>splice</code>、<code>unshift</code>、取余和触摸事件</td>
+<td>设为封面先从原位置抽出照片，再放到第一位。用 <code>(当前序号 + 方向 + 总数) % 总数</code> 循环切图。手指左右移动超过 50 像素也能翻页</td>
+</tr>
+<tr>
+<td><code>Playwright</code></td>
+<td>自动打开真实浏览器操作按钮和表单。脚本分开买卖双方的登录状态，检查是否真的收到推送以及页面有没有横向溢出</td>
+</tr>
+</tbody>
+</table>
+<p>上传完成后才会保存商品。移出附图会删除关联，已上传的文件仍在图片表中。后续可增加定时清理，但要先确认商品、附图和历史订单都不再引用它。</p>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
-<p>共 170 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
+<p>共 186 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
 <details><summary>01　请简单介绍项目。</summary><p>我做的是 CampusTrade，面向同校同学的二手物品交易平台。卖家发布，买家预订，卖家接单，双方当面交接后由买家确认。我最想讲的是只有一件商品时，系统怎样应对两个人同时买、同一个人重复点和双方同时取消。</p>
 </details><details><summary>02　它解决了什么具体问题？</summary><p>群里说一句“我要了”没有统一记录。我的系统会保存谁预订、按什么价格、什么时候失效。比如卖家在我下单后改价，我仍然按下单时的价格看历史订单。</p>
@@ -3372,12 +3524,12 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>09　前后端怎样协作？</summary><p>Vue 负责页面交互，TypeScript 声明数据形状。开发时 Vite 代理请求，交付时把编译后的网页放进 JAR。浏览器和后端使用同一来源，演示时只需要启动一个进程。</p>
 </details><details><summary>10　怎样设计响应和错误码？</summary><p>成功返回 code、message、data。未登录用 401，知道身份却无权限用 403，找不到商品用 404，库存冲突用 409，输入格式错误用 400。未知异常给用户通用提示，详细信息留在服务端。</p>
 </details><details><summary>11　为什么要分请求对象和数据库实体？</summary><p>拿注册来说，客户端能填账号、密码、昵称和校区，不能自己指定管理员角色。我用 Register 只接收允许的字段，角色在后端决定。返回账号时再隐藏密码摘要和令牌版本。</p>
-</details><details><summary>12　你是怎么设计数据库的？</summary><p>我分成 account、photo、item、trade_order 和 notice 五张表。一名用户可以发多件商品，一件商品可以有多张历史订单。订单分别记录买家和卖家，通知单独记录接收人和已读状态。图片字节也单独放，避免列表把整张图读出来。</p>
+</details><details><summary>12　你是怎么设计数据库的？</summary><p>现在有十张表。原来的 account、photo、item、trade_order 和 notice 负责账号、照片、商品、订单和通知。第一阶段新增收藏、会话、私信、预约和附图五张表。一名用户可以发多件商品，一件商品可以有多张历史订单。订单分别记录买家和卖家，通知单独记录接收人和已读状态。图片字节也单独放，避免列表把整张图读出来。</p>
 </details><details><summary>13　为什么不物理删除商品？</summary><p>同一件商品可能已经有订单，删除会破坏关联，还会影响售后排查。我把主动下架和平台封禁区分开，订单里保留标题、价格、封面、地点这些快照。</p>
 </details><details><summary>14　库存为零是不是下架？</summary><p>我分开处理。库存为零表示暂时没有可卖数量，取消订单后可能重新出现。下架表示卖家暂时不想卖，取消归还库存也不应该把它重新上架。</p>
 </details><details><summary>15　金额为什么不用 double？</summary><p>金额需要按十进制准确计算。我用 BigDecimal 乘数量，数据库用 DECIMAL。比较旧请求和新请求时用 compareTo，这样 19.90 和 19.9 被当成相同金额。</p>
 </details><details><summary>16　如何实现筛选和分页？</summary><p>把关键词、分类、成色和价格组合到 QueryWrapper，按最新、价格或销量排序，最后用主键打破同价并列。页码从 1 开始，单页最多 50 条。先按同一批筛选条件统计总数，不带 LIMIT。要跳过的条数已经达到总数时，直接返回空列表。</p>
-</details><details><summary>17　你怎样实现消息模块？</summary><p>创建和变更订单时，给买卖双方分别插入一条站内通知。已读更新的条件带当前用户 ID。页面每 15 秒查询一次未读数量，进入列表或点刷新才加载内容。它不能做到即时聊天。</p>
+</details><details><summary>17　你怎样实现消息模块？</summary><p>创建和变更订单时，给买卖双方分别插入一条站内通知。已读更新的条件带当前用户 ID。页面每 15 秒查询一次未读数量，进入列表或点刷新才加载内容。私信另有 WebSocket 连接，收到刷新提示后读取自己的会话。</p>
 </details><details><summary>18　管理员可以做什么？</summary><p>管理员能查看用户并停用普通账号，处理商品，取消尚未结束的订单。管理路径要求 ADMIN。普通卖家不能自己解除平台封禁，管理员也不能用管理接口冒充买家确认收货。</p>
 </details><h2>基础到进阶 · 身份和请求</h2>
 <details><summary>19　登录时服务端具体做了什么？</summary><p>先按统一小写的账号查库，检查是否启用，然后用 BCrypt.matches 比对密码。通过后签发两小时有效的 JWT，里面有用户编号、签发方、过期时间和版本。后续请求用 Bearer 请求头带上。</p>
@@ -3424,7 +3576,7 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>58　还有什么工程细节？</summary><p>Windows 上正在运行的 JAR 可能被进程占用，导致 Maven 重新打包时无法重命名。我把 target 构建目录和演示副本分开。还有一次格式化改写了 Vue 的多语句事件，类型检查通过但打包失败，最后改成显式函数并重新构建。</p>
 </details><details><summary>59　Docker 做到什么程度？</summary><p>我准备了多阶段 Dockerfile 和 Compose，分别构建网页、Java 和运行镜像。Compose 为数据库、缓存和应用分别配置了健康检查。我验证了配置解析和 Java 探针，也单独跑通过 MySQL 和 Redis 联调。Docker 守护进程没有运行，所以整套容器启动还需另验。</p>
 </details><details><summary>60　如何从教学项目走向真实上线？</summary><p>我会先补配置和权限边界，关闭公开演示入口，做好日志脱敏、限流、备份和版本化迁移。再用真实规模的测试数据观察瓶颈，决定是优化 SQL、增加图片存储服务，还是改消息机制。</p>
-</details><details><summary>61　你觉得项目最大的不足是什么？</summary><p>当前是面交预约，缺少真实校园身份认证、双方预约时段和争议处理。工程上保留了简单的数据库锁和轮询机制。优点是容易验证一致性，缺点是热门商品竞争和大量在线用户会造成压力。</p>
+</details><details><summary>61　你觉得项目最大的不足是什么？</summary><p>目前支持面交预约和改约，还缺少真实校园身份认证和争议处理。工程上使用数据库锁和单实例私信推送。优点是容易验证一致性，缺点是热门商品竞争和大量在线用户会造成压力。</p>
 </details><details><summary>62　如果增加在线支付，需要改什么？</summary><p>我会先把支付记录与交易状态分开，明确支付成功、失败、超时和退款。支付平台通知可能重复到达，因此要有独立流水号、验签、金额核对和幂等更新。现在的项目不涉及真实资金，这些属于后续方案。</p>
 </details><details><summary>63　你个人完成了哪些部分？</summary><p>我会据实区分辅助生成、自己理解、修改和测试的部分。比如我能现场画出下单和取消的过程，再用测试解释哪条 SQL 防止库存重复恢复。没有亲手做过的环节，我会说明当前掌握程度，不把演示项目说成线上工作经历。</p>
 </details><h2>第 1 轮 · 参数校验追问</h2>
@@ -3568,32 +3720,47 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>169　追问，发布后发现库存逻辑有问题，怎么回退？</summary><p>先根据线上版本和请求编号定位发生问题的提交，判断是否需要暂停下单。如果代码已经共享，我倾向于用 git revert 生成一个反向提交，保留历史，再测试并重新部署。已经写入数据库的订单和库存不会跟着 Git 自动回退，还需要核对订单状态、库存流水或备份，再决定如何修复数据。</p>
 </details><details><summary>170　追问，如何证明 GitHub 上的代码和你演示的一致？</summary><p>我会给出具体的提交链接，比较本地 HEAD 和远端 main，再从对应提交构建。验收时记录 Java 版本、数据库配置类型、测试总数以及首页和关键接口的结果。如果以后接入自动构建，我会把提交编号和产物校验值一起保存，方便从运行包反查源码。自动构建是后续方案，目前项目用本地脚本验证。</p>
 <p>相关资料可查 <a href="https://git-scm.com/docs/gitignore">Git 忽略规则</a>、<a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository">GitHub 仓库许可说明</a> 和 <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages 的用途</a>。</p>
+</details><h2>第一阶段 · 从看图、询价到面交</h2>
+<details><summary>171　这次扩展解决了什么问题？</summary><p>以前买家看完商品就只能决定下不下单。现在可以先看瑕疵特写、收藏等降价，再问卖家有没有配件。卖家接单后双方能约具体时间和地点。验货收货还是买家自己确认，避免把约好见面当成交易成功。</p>
+</details><details><summary>172　为什么不用一个按钮让后台自动切换收藏状态？</summary><p>网络重试会让同一请求执行两次，切两次就回到原点。我用 PUT 表示想收藏，DELETE 表示要移除。谁操作由登录信息决定，数据库再限制同一个人对同一件商品只有一条记录。</p>
+</details><details><summary>173　价格从 29.90 改成 29.9 会提醒吗？</summary><p>不会。我按金额的数值比较，只有新价更低、商品上架且有库存，才写一批站内通知。用户之前收藏时的价格可能更低，所以文案会写清楚这次修改前后的价格，不能说是历史最低价。</p>
+</details><details><summary>174　追问，商品有十万人收藏，编辑还会很快吗？</summary><p>我没做过十万人压测。现在一条 SQL 把收藏人选出来写通知，比循环发十万次数据库请求省事，但写入本身有成本，还会拉长商品锁的占用时间。规模上来后可以先在改价事务里保存一条待处理事件，后台分批通知，按事件和用户编号去重。</p>
+</details><details><summary>175　两个人买同一本书，会不会看到对方聊天？</summary><p>同一件商品有多个买家，就有多个会话。唯一键里有商品和买家两个编号。查询时我还会核对当前人是不是这一段对话里的买家或卖家，管理员没有默认读私信的入口。测试用第三个账号分别读、发、标记已读，三个操作都被拦截。</p>
+</details><details><summary>176　为什么同时用 HTTP 和 WebSocket？</summary><p>我用 HTTP 发消息，能复用现有的登录校验、参数验证和错误提示。数据库提交后，WebSocket 立刻提醒在线的双方刷新。对方断网时，消息还在库里，再上线能继续读。代价是收到提示后还要多一次请求。</p>
+</details><details><summary>177　追问，浏览器怎么证明这条连接属于当前账号？</summary><p>连接打开后第一条数据发登录令牌，服务器验证签名、时间、账号状态和版本，通过后才登记。把令牌放在首条消息里可以避免它出现在访问地址中。真正读写聊天内容还要走带登录校验的接口。公开部署时连接也要加密。</p>
+</details><details><summary>178　追问，如何避免消息发重或回滚后对方收到空消息？</summary><p>浏览器给这次发送生成请求号。重复请求到达时，后端锁住会话，找到相同发送者的同号消息，内容相同就返回原记录，换了内容就拒绝。推送监听器等事务成功提交后才触发。服务如果在提交后突然停机，重新打开会话仍能从库里找回消息。</p>
+</details><details><summary>179　追问，怎样避免已读操作把新消息也读掉？</summary><p>假设页面最后一条编号是 80，我只把这个会话里发给我的、编号不超过 80 的消息改成已读。此时编号 81 即使刚好写进来，仍然未读。已读代表打开过这段会话，不保证本人逐字阅读。</p>
+</details><details><summary>180　追问，翻聊天记录时又有新消息怎么办？</summary><p>我用最早一条消息的编号当游标，也就是下一次查询的起点。比如已经看到 51 到 80，下次只取编号小于 51 的记录。新消息插在后面，不会把之前看过的 51 又挤回老页面。每次多取一条，用来判断要不要显示“更早消息”。</p>
+</details><details><summary>181　追问，两台服务器能直接共享私信连接吗？</summary><p>当前连接登记在各自的 Java 进程里。买家连第一台、卖家连第二台时，单机事件只能提醒本机用户。我会用 Redis 发布订阅等机制把变化通知发到各节点，每台服务器再找自己维护的连接。消息正文仍保存在数据库里，断线后按记录恢复。这是后续设计。</p>
+</details><details><summary>182　面交预约为什么不再加几个订单状态？</summary><p>预约可以改好几次，订单始终是待面交，所以我用独立表保存当前安排。订单负责库存、取消和收货，预约负责时间、地点以及谁提出谁确认。订单原始地点还在，改约也不会重复扣库存。</p>
+</details><details><summary>183　追问，已经有数据库锁了，为什么还要版本号？</summary><p>行锁解决同一时间谁先写，解决不了几分钟前打开的页面。买家看到北门时版本是 1，卖家改成南门后已经是 2。买家拿 1 确认，我会提醒他刷新，不能让他在没看过南门的情况下完成确认。</p>
+</details><details><summary>184　追问，刚改约就取消订单，会留下能确认的预约吗？</summary><p>预约操作先锁住订单，要求状态是待面交。取消先成功，预约就被拒绝。改约先成功，随后取消，记录会保留但不再出现在有效预约里，再点确认也会被拒绝。库存恢复归订单模块负责。</p>
+</details><details><summary>185　多个图片编号是用户传来的，怎样判断真是他的照片？</summary><p>我先区分内置示例图和上传照片。对上传的编号，在照片表里按当前用户和编号集合一起查，数量必须完全一致。封面和附图也要一起去重。上传时再看真实格式和像素，限制长边，降低展示大图的开销。</p>
+</details><details><summary>186　开发中发现过什么实际问题？如何证明修好了？</summary><p>最后一件商品被预订后，市集会把它隐藏。买卖双方如果之前没聊过，就失去了联系入口。我在进行中的订单上补了联系按钮。测试先下单让库存变零，再从卖家订单和买家订单分别打开，核对两个入口指向同一会话，第三方访问会失败。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
-<h2>1 分钟 · 快速介绍</h2>
-<p>CampusTrade 是我做的校园二手交易平台。卖家发布闲置，买家下单预留库存，卖家接单，双方面交后由买家确认收货。</p>
-<p>后端用 Java 17、Spring Boot 和 MySQL，Redis 缓存商品详情和热门榜。多人同时下单时，数据库检查库存，扣减成功才能建单。遇到网络重试，就用买家编号和请求号找到原订单。</p>
-<p>本地八人抢一件，只有一单成功。我把源码、测试和部署说明放在了 GitHub 上，保留依赖锁文件和构建脚本，排除了数据库和密钥。面试时可以直接在本地切换买卖双方，演示一笔订单从预订到完成。</p>
-<h2>3 分钟 · 项目深入介绍</h2>
-<p><strong>第一段，约 30 秒</strong></p>
-<p>我想介绍的是 CampusTrade 校园二手交易平台。毕业生在群里出一辆自行车，同时有两个人想买，卖家很难确定该为谁保留、保留多久。我的做法是下单先预留库存，默认给卖家三十分钟接单。截止时间随订单保存，之后改设置也不会改变旧订单的期限。后台每轮查完超时订单再等三十秒，这个间隔可以单独调整。</p>
-<p><strong>第二段，约 35 秒</strong></p>
-<p>后端用 Java 17 和 Spring Boot 3，通过 MyBatis-Plus 访问 MySQL。接单失败时能拿请求编号查日志。我还发现，订单编号和操作名填错都返回四百，文档原来只有一个例子。我把两个示例分开，管理员取消入口只保留编号提示。用同样八个错误请求核对，原来有三个能匹配文档，修改后八个都匹配。</p>
-<p><strong>第三段，约 60 秒</strong></p>
-<p>技术上我重点关注下单的一致性。这里有两类容易混淆的问题。两个不同买家抢同一辆车是超卖问题，同一个买家网络卡顿点了两次是重复提交问题。</p>
-<p>针对重试，我保留一个请求号。后端先锁买家记录，再用买家编号和请求号查旧订单。如果买的商品、数量、单价都一样，就返回之前的结果。数据库还有联合唯一约束。</p>
-<p>第一次下单会锁住商品记录，用一条带条件的更新检查是否在售、价格是否变化和库存是否足够。成功后，按数据库单价计算总额，把标题、价格和面交地点保存到订单里，再给双方各写一条通知。整个过程放在同一个事务里，发生需要回滚的异常时，前面的扣减也会撤销。</p>
-<p><strong>第四段，约 30 秒</strong></p>
-<p>我还优化过超时订单扫描。数据库原来就只查编号，Java 却给每个编号都建了一个订单对象。我改成直接接收编号列表，拿一百笔做对照，扫描阶段少建了一百个订单对象。清单生成后买家可能取消订单，所以我保留了关单前的状态复查。</p>
-<p><strong>第五段，约 25 秒</strong></p>
-<p>本地八人抢一件，只有一单成功。我还把源码公开在 GitHub，检查提交范围，排除真实数据库和密钥。克隆后先构建网页，再打包 Java 服务。演示可以用内置数据库，也提供了 MySQL 和 Redis 的容器部署配置。</p>
+<h2>1 分钟 · 第一阶段快速介绍</h2>
+<p>CampusTrade 是一个校园二手交易平台。比如同学想买一副耳机，可以先看多张实拍图，收藏等降价，私聊问成色，再下单。卖家接单后，双方约好面交时间和地点，验货付款后由买家确认收货。</p>
+<p>后端用 Java 17 和 Spring Boot。最后一件商品靠数据库条件更新防止超卖。私信先保存，提交成功后再通过 WebSocket 长连接提示对方刷新，离线也能补看。我还给预约加了版本号，避免卖家刚改地点，买家却在旧页面误确认。</p>
+<p>项目源码和测试都放在 GitHub 上。我用两个独立窗口跑过完整交易，也验证了八个买家抢一件商品时只有一单成功。</p>
+<h2>3 分钟 · 第一阶段深入介绍</h2>
+<p><strong>开头，约 30 秒</strong></p>
+<p>CampusTrade 解决的是校园里当面买卖闲置的几个小麻烦。比如我在群里看中一副耳机，想看耳罩磨损的细节，想问能不能便宜点，还要确认卖家会不会先卖给别人。在平台上，我能看实拍图、收藏商品、收到降价提醒，也能从详情页直接找卖家聊。只有下单成功才预留库存，收藏和聊天都不会把商品占住。</p>
+<p><strong>订单，约 40 秒</strong></p>
+<p>我用 Java 17 和 Spring Boot 做后端，MyBatis-Plus 操作数据库。Redis 缓存商品详情和热门列表。买家下单时，我会回到数据库核对价格、上架状态和库存，扣减成功才创建订单。同一个买家网络断了重新提交，就通过买家编号和请求号找原订单。卖家默认有三十分钟接单，过期没接就释放库存。超时和取消都要校验旧状态，避免一件商品被归还两次。</p>
+<p><strong>私信，约 45 秒</strong></p>
+<p>这次扩展里我重点做了私聊。假设两个人都问同一副耳机的情况，两个买家的聊天记录必须分开，所以我用商品和买家的组合确定会话。发消息时从会话推导收件人，把消息和列表摘要放在同一个事务里保存。等提交成功，服务器再通过 WebSocket 这条长连接提醒在线的双方刷新。正文通过登录接口取，用户离线时记录也在。还遇到一个实际问题，最后一件商品被预订后就从市集消失了，所以我给进行中的订单也加了联系入口，双方能接着之前的话题聊。</p>
+<p><strong>面交，约 40 秒</strong></p>
+<p>卖家接单后，买家可以约图书馆北门，卖家也可以改到南门。假设买家一直开着旧页面，我不希望他按一下确认就同意了自己没看过的地点。于是每次提议或确认都会把预约版本加一，操作前先锁住订单并核对版本，不一致就要求刷新。确认预约只代表双方同意安排。验货、付款都在线下，最后由买家确认收货。</p>
+<p><strong>验证与边界，约 25 秒</strong></p>
+<p>我在本地做过八人抢一件和双方同时改约的测试，也用两个浏览器窗口跑过从发布到收货的过程。代码、部署说明和复现脚本都在 GitHub。现在实时提醒按单个服务实例设计，后面如果有多台服务器，就需要把消息变化通知转发到用户连接的那台机器。</p>
 <h2>仓库部署 &amp; 开源 · 面试官追问时接着讲</h2>
 <p>我把源码、测试和构建方法一起放到公开仓库里。推送后用远端提交编号核对版本。别人可以在自己的电脑上复现交易，公开仓库本身不会运行这套后端。现在没有给整个项目加开源许可证，所以我在简历里写“源码公开，可本地复现”。</p>
 <p>演示时打开 <a href="https://github.com/wjh-000/CampusTrade">仓库首页</a>，先用订单流程图解释交易，再从项目亮点里的链接跳到库存条件更新和状态判断。需要说明如何运行时，展示启动命令和就绪检查即可。</p>
 <h2>接着演示的 4 个动作</h2>
 <ol>
-<li>打开市集按价格过滤，打开一个商品详情，对应 <code>CatalogService.search</code> 和 <code>MarketCache.detail</code>。</li>
-<li>买家预订，卖家在「我卖出的」接单，给面试官看两边不同的按钮。指出真正的权限判断在 <code>OrderPolicy.next</code>。</li>
+<li>卖家发布两张照片，买家收藏，卖家降价。打开两个窗口展示私聊、离线消息和未读数变化。</li>
+<li>买家预订，卖家在「我卖出的」接单，在订单里演示预约、改约和重新确认。指出真正的权限判断在 <code>OrderPolicy.next</code>。</li>
 <li>再开一单后取消，对照 <code>TradeOrderMapper.transition</code> 的旧状态条件和 <code>ItemMapper.release</code> 的归还逻辑。</li>
 <li>展示 <code>scripts/smoke.py</code> 的并发屏障和断言。说清“8 个不同账号”与“同一请求发 8 次”分别在测什么。</li>
 </ol>
@@ -3602,6 +3769,7 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <ul>
 <li>使用 Spring Boot、Spring Security、JWT 和 MyBatis-Plus 实现商品检索、发布管理、面交订单状态流转与站内交易通知。</li>
 <li>基于 MySQL 条件更新、买家与请求号联合唯一键、事务和状态校验处理并发预订与重复取消，使用 Redis 缓存详情和热门列表。</li>
+<li>用 WebSocket 发送私信刷新提示，基于参与人校验、唯一请求号和分页游标实现可补读的商品私信。使用订单行锁和预约版本校验避免旧页面误确认。</li>
 <li>在独立测试库复现多买家争抢单件库存、相同请求重试和双方并发取消。若本人已复测，可写入实际观察到的结果和环境。</li>
 </ul>
 <p>不用把技术栈全部背出来。面试官追问时，选一个你能打开源码、讲清失败路径并现场修改的点展开。</p>
@@ -5811,6 +5979,105 @@ curl.exe -i &quot;$base/api/items?min=300&amp;max=200&quot;
 <pre><code class="language-sh">git rev-parse HEAD
 git ls-remote origin refs/heads/main
 </code></pre>
+<h2>第一阶段 · 四项功能验收与接口速查</h2>
+<p><strong>本轮实测</strong>　Windows 上执行 Vue 类型检查、Vite 生产构建和 Maven <code>clean package</code>，204 项 JUnit 测试通过，失败、错误、跳过均为 0。其中 <code>PhaseOneIntegrationTest</code> 新增 9 项。Java 17 加载最终应用，OpenAPI 返回 30 条 HTTP 路径、40 个操作。WebSocket 连接单独验证。</p>
+<table>
+<thead>
+<tr>
+<th>环境</th>
+<th>操作与结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H2 隔离内存库，Edge，两个独立会话</td>
+<td>桌面卖家宽 1250 像素，手机宽度买家 390 像素。多选上传、换封面、翻图、收藏、降价通知、在线回复、已读、离线后登录补读、订单继续私聊、接单、预约、改约、确认收货全部通过。脚本捕获到真实的 <code>sync</code> 数据</td>
+</tr>
+<tr>
+<td>H2 权限和边界</td>
+<td>第三人读、发、标已读被拒。31 条私信翻页无重复。重复请求号防重、下架占位、错误图片归属、超过上限和重复图片检查通过。2400×600 的透明 PNG 缩为 1600×400</td>
+</tr>
+<tr>
+<td>预约冲突</td>
+<td>两个线程同时提议，结果一个 200、一个 409。旧版本确认、自己确认、过期时间、30 天以外、取消后继续确认均被拒绝</td>
+</tr>
+<tr>
+<td>独立 MySQL 8 实例</td>
+<td>使用新数据库，实际运行四组业务接口，验证旧商品入口与订单私信入口指向同一会话，改价、附图顺序、预约确认和取消通过。本轮关闭 Redis，用进程内缓存验证，未重跑容器组合</td>
+</tr>
+<tr>
+<td>两种数据库的并发脚本</td>
+<td>分别执行 <code>scripts/smoke.py</code>。八人同时预订一件，1 成功、7 冲突。双方同时取消只归还一件。相同请求并发八次得到同一订单</td>
+</tr>
+</tbody>
+</table>
+<h3>HTTP 接口</h3>
+<p>下表路径都带 <code>/api</code> 前缀。除公开商品详情和读图外需带登录令牌。分页从 1 开始。响应外层沿用 <code>code</code>、<code>message</code>、<code>data</code>，网页只消费 <code>data</code>。</p>
+<table>
+<thead>
+<tr>
+<th>方法和路径</th>
+<th>输入或返回</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /favorites?page=1&amp;size=8</code></td>
+<td>本人收藏夹，最近收藏在前。下架仍可移除</td>
+</tr>
+<tr>
+<td><code>GET /favorites/{id}</code></td>
+<td>商品编号对应的收藏状态，返回布尔值</td>
+</tr>
+<tr>
+<td><code>PUT /favorites/{id}</code>、<code>DELETE /favorites/{id}</code></td>
+<td>收藏或移除，成功分别返回 true、false</td>
+</tr>
+<tr>
+<td><code>POST /chats?itemId=12</code></td>
+<td>买家从商品进入私聊，返回会话摘要。12 替换为商品编号</td>
+</tr>
+<tr>
+<td><code>POST /chats/orders/{id}</code></td>
+<td>从进行中的订单进入同一会话，路径使用订单编号</td>
+</tr>
+<tr>
+<td><code>GET /chats</code>、<code>GET /chats/unread</code></td>
+<td>个人会话分页与私信未读总数，交易通知另计</td>
+</tr>
+<tr>
+<td><code>GET /chats/{id}?before=51</code></td>
+<td>会话摘要及最近 30 条消息。首次不传 before，向前翻传最早消息编号</td>
+</tr>
+<tr>
+<td><code>POST /chats/{id}</code></td>
+<td><code>{&quot;body&quot;:&quot;可以试用吗&quot;,&quot;requestId&quot;:&quot;chat-00001&quot;}</code>。请求号 8–64 位，限字母、数字、下划线和连字符</td>
+</tr>
+<tr>
+<td><code>PATCH /chats/{id}/read?through=80</code></td>
+<td>把收到的消息标为已读，截止到编号 80。返回实际修改条数</td>
+</tr>
+<tr>
+<td><code>PUT /orders/{id}/meeting</code></td>
+<td>发送 <code>meetAt</code>（未来 30 天内的毫秒时间戳）、<code>place</code>（1–48 字符）、<code>version</code>（首次 0，此后用当前版本）</td>
+</tr>
+<tr>
+<td><code>PATCH /orders/{id}/meeting?version=1</code></td>
+<td>对方确认当前方案。刷新 <code>GET /orders</code> 或 <code>GET /orders?selling=true</code> 可从待面交订单的 <code>meeting</code> 读取预约</td>
+</tr>
+<tr>
+<td><code>POST /photos</code></td>
+<td>沿用每次一张的表单文件字段 <code>file</code>，多选由页面逐张发送。响应为图片编号</td>
+</tr>
+<tr>
+<td><code>POST /items</code>、<code>PUT /items/{id}</code></td>
+<td>在原表单中加入可选 <code>gallery</code>。例如 <code>&quot;cover&quot;:&quot;3&quot;,&quot;gallery&quot;:[&quot;1&quot;,&quot;2&quot;]</code> 代表一张封面和两张附图。编辑仍需商品版本号</td>
+</tr>
+</tbody>
+</table>
+<h3>长连接与复现</h3>
+<p><code>/ws/chat</code> 使用与页面一致的主机和端口。首个文本帧为登录令牌本身，成功返回 <code>ready</code>，有变更返回 <code>sync</code>，客户端用 <code>ping</code> 保持连接。服务器不通过长连接下发消息正文。断线后浏览器自动尝试重连并读取记录。</p>
+<p>从 <code>docs/运行与部署.md</code> 的“第一阶段浏览器验收”重新运行。测试脚本会改动演示数据，请每次使用空的独立演示库。手机场景使用桌面浏览器窄窗口，未做真实手机硬件测试。</p>
 </article><article id="part6"><h1>06 工程化迭代记录</h1>
 <h2>首版已交付</h2>
 <p>版本 1.0.0，包含七个业务模块、预编译包、运行说明、前端、后端、数据库脚本、测试、Docker 部署文件和四份学习材料。基线的测试与已知限制见第 05 章。后续记录以这里最新的轮次为准。</p>
@@ -6755,4 +7022,39 @@ examples = {
 <p><strong>工程文件</strong>　<code>.gitignore</code> 排除本机配置、数据库和构建产物。<code>.gitattributes</code> 区分脚本和图片的处理规则。<code>README.md</code> 面向项目展示，保留源码跳转、快速构建和并发验证方法。部署细节见 <code>docs/运行与部署.md</code>。本地交付包仍提供预编译 JAR。</p>
 <p><strong>材料更新</strong>　第 01 章补充从仓库启动的流程。第 02 章第 43 节讲解暂存区、提交、远端分支、复现与许可证。第 03 章第 159–170 题覆盖发布流程、凭据处理、构建、部署、协作冲突、回退与源码许可。第 04 章同步更新 1 分钟和 3 分钟口述稿，并增加仓库展示建议。首次公开提交的验收见第 05 章。</p>
 <p><strong>后续同步</strong>　已授权的本地工作区在收到迭代要求后，先核对远端，完成修改与测试，再同步资料、提交、推送并核对远端版本。普通本地编辑不会自行发布。克隆到其他电脑时不会继承本机 Git 配置或认证信息。</p>
+<h2>第一阶段已完成 · 收藏、即时私聊、面交预约与商品多图</h2>
+<p><strong>目标</strong>　让同学能在下单前看清商品、比较价格、询问细节，在接单后约好具体时间和地点。现有预留库存、取消、超时、收货流程保持独立。</p>
+<table>
+<thead>
+<tr>
+<th>功能</th>
+<th>主要改动位置</th>
+<th>新知识与追加问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01 收藏</td>
+<td><code>catalog/FavoriteController.java</code>、<code>mapper/FavoriteMapper.java</code>、<code>CatalogService.save</code>、<code>Market.vue</code></td>
+<td>同一人重复收藏如何处理？为什么涨价不通知？大量收藏者怎么分批处理？见 171–174 题</td>
+</tr>
+<tr>
+<td>02 即时通讯</td>
+<td><code>chat/ChatService.java</code>、<code>ChatController.java</code>、<code>ChatSocket.java</code>、<code>mapper/ChatMapper.java</code>、<code>ChatPanel.vue</code>、<code>useChat.ts</code></td>
+<td>提交后推送、身份校验、断线补读、游标分页。跨服务器怎样转发提示？见 175–181、186 题</td>
+</tr>
+<tr>
+<td>06 面交预约</td>
+<td><code>order/MeetingService.java</code>、<code>TradeController.java</code>、<code>MeetingPanel.vue</code>、<code>Board.vue</code></td>
+<td>行锁和版本号的分工。取消、改约、确认同时发生怎么处理？见 182–184 题</td>
+</tr>
+<tr>
+<td>10 多图管理</td>
+<td><code>PhotoController.resize</code>、<code>ItemMapper.attachImages</code>、<code>CatalogService.validateImages</code>、<code>Editor.vue</code>、<code>Carousel.vue</code></td>
+<td>图片归属、透明通道、旧表单兼容和批量读图。如何清理没有关联的上传记录？见 185 题和第 47 节</td>
+</tr>
+</tbody>
+</table>
+<p><strong>增量代码</strong>　<code>docs/phase-one.patch</code> 以 <code>6332394</code> 为基线，包含源码、建表脚本、网页、自动化测试及浏览器验收脚本。已在新版中合入，无需重复应用。查看补丁统计可执行 <code>git apply --stat docs/phase-one.patch</code>。本阶段在 <code>schema.sql</code> 增加五张表，不改已有表结构。</p>
+<p><strong>验证与边界</strong>　第 05 章记录 H2、MySQL 8、Java 17、浏览器与并发验收。第 01 章增补双窗口教程，第 02 章新增第 44–47 节，第 03 章增加 16 道问答，第 04 章更新两版口述稿和演示动作。本次只交付第一阶段，未增加在线支付和售后流程。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>

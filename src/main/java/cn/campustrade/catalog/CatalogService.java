@@ -9,6 +9,7 @@ import jakarta.validation.constraints.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
+import java.util.*;
 
 @Service
 public class CatalogService {
@@ -18,19 +19,24 @@ public class CatalogService {
     public enum Quality { NEW, LIKE_NEW, GOOD, USED }
     public enum Sort { NEWEST, LOW, HIGH, HOT }
 
+    private static final String IMAGE_ID = "([0-9]|1[01]|[a-f0-9-]{36})";
+
     public record Form(@NotBlank @Size(max=64) String title,
                        @NotBlank @Size(max=600) String description,
                        @NotNull Category category, @NotNull Quality quality,
                        @NotBlank @Size(max=48) String location,
-                       @NotNull @Pattern(regexp="([0-9]|1[01]|[a-f0-9-]{36})") String cover,
+                       @NotNull @Pattern(regexp=IMAGE_ID) String cover,
                        @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal price,
-                       @NotNull @Min(0) @Max(9999) Integer stock, Integer version) {}
+                       @NotNull @Min(0) @Max(9999) Integer stock, Integer version,
+                       @Size(max=5) List<@NotNull @Pattern(regexp=IMAGE_ID) String> gallery) {}
 
     private final ItemMapper items;
     private final PhotoMapper photos;
     private final MarketCache cache;
+    private final FavoriteMapper favorites;
 
-    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache) {
+    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites) {
+        this.favorites = favorites;
         this.items = items;
         this.photos = photos;
         this.cache = cache;
@@ -57,7 +63,9 @@ public class CatalogService {
                 case HOT -> where.orderByDesc("sales");
                 case NEWEST -> { }
             }
-            return items.selectList(where.orderByDesc("id").last(limit));
+            var rows = items.selectList(where.orderByDesc("id").last(limit));
+            if (owner != null || admin) items.attachImages(rows);
+            return rows;
         });
     }
 
@@ -89,19 +97,35 @@ public class CatalogService {
             if (!item.version.equals(form.version)) throw Problem.conflict("库存或内容已变化，请刷新后编辑");
             item.version++;
         }
-        if (form.cover.length() == 36 && !photos.exists(new QueryWrapper<Photo>()
-                .eq("id", form.cover).eq("owner_id", owner))) throw Problem.bad("请使用自己上传的图片");
+        // 兼容只认识 cover 的旧客户端。省略 gallery 保留附图，显式 [] 才清空。
+        if (form.gallery != null) item.gallery = form.gallery;
+        else if (id != null) {
+            items.attachImages(List.of(item));
+            item.gallery.remove(form.cover);
+        }
+        validateImages(owner, form.cover, item.gallery);
         item.title = form.title.strip();
         item.description = form.description.strip();
         item.category = form.category.name();
         item.quality = form.quality.name();
         item.location = form.location.strip();
+        BigDecimal previous = item.price;
         item.price = form.price;
         item.stock = form.stock;
         item.cover = form.cover;
         item.updatedAt = now;
         if (id == null) items.insert(item);
         else items.updateById(item);
+        if (id != null) items.clearImages(id);
+        for (int index = 0; index < item.gallery.size(); index++) {
+            items.addImage(item.id, index + 1, item.gallery.get(index));
+        }
+        if (previous != null && form.price.compareTo(previous) < 0
+                && "ACTIVE".equals(item.status) && item.stock > 0) {
+            // 价格与提醒一起提交，同价编辑、下架或无库存时都不打扰收藏者。
+            favorites.notifyDrop(item.id, "收藏降价 · " + item.title + "（#" + item.id + "）从 ¥"
+                    + previous.toPlainString() + " 降至 ¥" + form.price.toPlainString() + "，去收藏夹查看", now);
+        }
         cache.evictOnCommit(item.id);
         return item;
     }
@@ -115,6 +139,16 @@ public class CatalogService {
         items.updateById(item);
         cache.evictOnCommit(id);
         return item;
+    }
+
+    private void validateImages(long owner, String cover, List<String> gallery) {
+        var all = new HashSet<>(gallery);
+        if (!all.add(cover) || all.size() != gallery.size() + 1) throw Problem.bad("商品图片不能重复");
+        var uploaded = all.stream().filter(id -> id.length() == 36).toList();
+        if (!uploaded.isEmpty() && photos.selectCount(new QueryWrapper<Photo>()
+                .eq("owner_id", owner).in("id", uploaded)) != uploaded.size()) {
+            throw Problem.bad("请使用自己上传的图片");
+        }
     }
 
     private Item owned(long actor, long id, boolean admin) {

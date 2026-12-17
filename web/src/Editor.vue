@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { UploadCloud } from 'lucide-vue-next'
+import { UploadCloud, X } from 'lucide-vue-next'
 import { api, categories, qualities, type Item, toast } from './api'
 import Cover from './Cover.vue'
 import Modal from './Modal.vue'
@@ -16,26 +16,46 @@ const form = reactive({
   price: item?.price,
   stock: item?.stock ?? 1,
   location: item?.location || '',
-  cover: item?.cover || '0',
   version: item?.version,
 })
+
+const images = ref<string[]>(item ? [item.cover, ...(item.gallery || [])] : [])
+function add(id: string) {
+  if (images.value.includes(id)) return toast('这张图已添加')
+  if (images.value.length >= 6) return toast('最多选择 6 张图片')
+  images.value.push(id)
+}
+function pin(index: number) {
+  const [picked] = images.value.splice(index, 1)
+  images.value.unshift(picked)
+}
 async function upload(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  if (file.size > 3 * 1024 * 1024) return toast('请选择 3 MB 以内的图片')
-  const data = new FormData()
-  data.append('file', file)
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length || busy.value) return
+  if (files.length + images.value.length > 6) return toast('含封面最多 6 张，请减少选择')
+  if (files.some((file) => file.size > 3 * 1024 * 1024)) return toast('请选择每张 3 MB 以内的图片')
   busy.value = true
   try {
-    form.cover = await api<string>('/photos', 'POST', data)
+    for (const file of files) {
+      const data = new FormData()
+      data.append('file', file)
+      add(await api<string>('/photos', 'POST', data))
+    }
   } finally {
     busy.value = false
   }
 }
 async function submit() {
+  if (busy.value) return
   busy.value = true
   try {
-    await api(item ? '/items/' + item.id : '/items', item ? 'PUT' : 'POST', form)
+    await api(item ? '/items/' + item.id : '/items', item ? 'PUT' : 'POST', {
+      ...form,
+      cover: images.value[0] || '0',
+      gallery: images.value.slice(1),
+    })
     emit('saved')
   } finally {
     busy.value = false
@@ -99,12 +119,34 @@ async function submit() {
         ></textarea>
       </label>
       <div class="row">
-        <Cover class="thumb" :cover="form.cover" />
         <label class="soft upload"
-          ><UploadCloud />上传照片<input type="file" accept="image/jpeg,image/png" @change="upload"
+          ><UploadCloud />上传照片 {{ images.length }}/6<input
+            type="file"
+            multiple
+            :disabled="busy || images.length === 6"
+            accept="image/jpeg,image/png"
+            @change="upload"
         /></label>
-        <small>JPG / PNG · 3 MB 内</small>
+        <small>JPG / PNG · 每张 3 MB 内</small>
       </div>
+      <div v-if="images.length" class="photos">
+        <div v-for="(image, i) in images" :key="image">
+          <Cover :cover="image" />
+          <button
+            type="button"
+            class="remove"
+            :aria-label="'移除第 ' + (i + 1) + ' 张图片'"
+            :disabled="busy"
+            @click="images.splice(i, 1)"
+          >
+            <X />
+          </button>
+          <button type="button" class="link" :disabled="!i || busy" @click="pin(i)">
+            {{ i ? '设为封面' : '当前封面' }}
+          </button>
+        </div>
+      </div>
+      <small v-else>未选择图片时，使用默认示例图。</small>
       <details>
         <summary>使用示例图</summary>
         <div class="gallery">
@@ -112,7 +154,8 @@ async function submit() {
             v-for="n in 12"
             type="button"
             :aria-label="'选择图 ' + n"
-            @click="form.cover = String(n - 1)"
+            :disabled="busy || images.includes(String(n - 1))"
+            @click="add(String(n - 1))"
           >
             <Cover :cover="String(n - 1)" />
           </button>
@@ -124,3 +167,34 @@ async function submit() {
     </form>
   </Modal>
 </template>
+
+<style scoped>
+.photos {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.photos > div {
+  position: relative;
+  text-align: center;
+}
+.photos .cover {
+  border-radius: 8px;
+}
+.photos .link {
+  padding: 4px;
+}
+.remove {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  background: #172036cc;
+  color: white;
+  border-radius: 50%;
+  padding: 3px;
+}
+.remove svg {
+  width: 16px;
+  height: 16px;
+}
+</style>

@@ -80,3 +80,69 @@ CREATE TABLE IF NOT EXISTS notice (
   INDEX idx_notice_recent (user_id, id),
   INDEX idx_notice_unread (user_id, seen)
 );
+
+-- 收藏不占库存。以商品开头的索引服务于降价时的批量通知。
+CREATE TABLE IF NOT EXISTS favorite (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  item_id BIGINT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES account(id),
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  UNIQUE (user_id, item_id),
+  INDEX idx_favorite_user (user_id, id),
+  INDEX idx_favorite_item (item_id, user_id)
+);
+
+-- 每位买家对每件商品只有一个会话。未发送过消息的会话不打扰卖家。
+CREATE TABLE IF NOT EXISTS chat_room (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  item_id BIGINT NOT NULL,
+  buyer_id BIGINT NOT NULL,
+  seller_id BIGINT NOT NULL,
+  last_id BIGINT,
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  FOREIGN KEY (buyer_id) REFERENCES account(id),
+  FOREIGN KEY (seller_id) REFERENCES account(id),
+  UNIQUE (item_id, buyer_id),
+  INDEX idx_chat_buyer (buyer_id, last_id),
+  INDEX idx_chat_seller (seller_id, last_id)
+);
+
+CREATE TABLE IF NOT EXISTS chat_message (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  room_id BIGINT NOT NULL,
+  sender_id BIGINT NOT NULL,
+  recipient_id BIGINT NOT NULL,
+  request_id VARCHAR(64) NOT NULL,
+  body VARCHAR(500) NOT NULL,
+  created_at BIGINT NOT NULL,
+  seen BOOLEAN NOT NULL DEFAULT FALSE,
+  FOREIGN KEY (room_id) REFERENCES chat_room(id),
+  FOREIGN KEY (sender_id) REFERENCES account(id),
+  FOREIGN KEY (recipient_id) REFERENCES account(id),
+  UNIQUE (room_id, sender_id, request_id),
+  INDEX idx_message_history (room_id, id),
+  INDEX idx_message_unread (recipient_id, seen, room_id, id)
+);
+
+-- 一单一份当前约定。每次提议和确认都增加版本，避免确认错方案。
+CREATE TABLE IF NOT EXISTS meeting (
+  order_id BIGINT PRIMARY KEY,
+  proposed_by BIGINT NOT NULL,
+  meet_at BIGINT NOT NULL,
+  place VARCHAR(48) NOT NULL,
+  confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+  version INT NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  FOREIGN KEY (proposed_by) REFERENCES account(id)
+);
+
+-- 封面仍由 item.cover 保存，最多五张附图。旧商品无需迁移。
+CREATE TABLE IF NOT EXISTS item_image (
+  item_id BIGINT NOT NULL,
+  position_no INT NOT NULL CHECK (position_no BETWEEN 1 AND 5),
+  image_id VARCHAR(40) NOT NULL,
+  PRIMARY KEY (item_id, position_no),
+  UNIQUE (item_id, image_id),
+  FOREIGN KEY (item_id) REFERENCES item(id)
+);
