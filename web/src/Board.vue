@@ -17,11 +17,16 @@ import Pager from './Pager.vue'
 import Cover from './Cover.vue'
 import Modal from './Modal.vue'
 import MeetingPanel from './MeetingPanel.vue'
+import OrderTools from './OrderTools.vue'
+import Reports from './Reports.vue'
+import SupportQueue from './SupportQueue.vue'
 
 const { view, refresh } = defineProps<{ view: string; refresh: number }>()
-const emit = defineEmits<{ changed: []; chat: [number] }>()
+const emit = defineEmits<{ changed: []; chat: [number]; wallet: [] }>()
 const admin = view === 'admin'
-const tabs = admin ? ['用户管理', '商品管理', '订单管理'] : ['我买到的', '我卖出的']
+const tabs = admin
+  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核']
+  : ['我买到的', '我卖出的']
 const tab = ref(0)
 const orders = ref<Order[]>([])
 const accounts = ref<Account[]>([])
@@ -32,7 +37,7 @@ const pending = ref<{ path: string; label: string; method: string }>()
 const loading = ref(false)
 let revision = 0
 async function load(n = 1) {
-  if (admin && tab.value === 1) {
+  if (admin && ![0, 2].includes(tab.value)) {
     revision++
     return
   }
@@ -103,11 +108,14 @@ onMounted(() => load())
     >
       {{ name }}
     </button>
+    <button v-if="!admin" class="current" @click="emit('wallet')">我的钱包</button>
   </div>
   <div v-else class="section row between">
     <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>
   </div>
-  <Market v-if="admin && tab === 1" mode="admin" />
+  <Market v-if="admin && tab === 1" :key="refresh" mode="admin" />
+  <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
+  <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
   <template v-else>
     <div class="empty" v-if="loading || !total">
       <Inbox />{{ loading ? '加载中…' : '这里还没有记录' }}
@@ -186,7 +194,14 @@ onMounted(() => load())
           <button
             v-if="!admin && tab === 0 && o.status === 'ACCEPTED'"
             class="primary"
-            @click="ask('/orders/' + o.id + '/COMPLETE', '已完成面交，确认收货')"
+            @click="
+              ask(
+                '/orders/' + o.id + '/COMPLETE',
+                o.info?.payment
+                  ? '确认收货，开始 7 天售后保护（已模拟支付）'
+                  : '确认已线下付款并收货',
+              )
+            "
           >
             确认收货
           </button>
@@ -195,6 +210,12 @@ onMounted(() => load())
           v-if="!admin && o.status === 'ACCEPTED'"
           :order="o"
           @changed="refreshOrders"
+        />
+        <OrderTools
+          v-if="!admin && (o.status === 'COMPLETED' || o.status === 'ACCEPTED' || o.info?.payment)"
+          :order="o"
+          @changed="refreshOrders"
+          @wallet="emit('wallet')"
         />
       </div>
     </div>

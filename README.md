@@ -1,10 +1,32 @@
 # CampusTrade ｜ 校园二手交易平台
 
-面向校园线下面交的全栈项目。卖家上传多张实拍图，买家收藏等降价、私聊问成色，再下单预留库存。接单后双方约时间和地点，线下验货付款，最后由买家确认收货。
+面向校园线下面交的全栈项目。卖家上传多张实拍图，买家收藏等降价、私聊问成色，再下单预留库存。接单后可选择线下付款或模拟钱包支付。面交后双方能互评，出现问题可以提交凭证、申请售后，必要时由管理员仲裁。
 
 **Java 17 · Spring Boot 3 · Vue 3 · MySQL 8 · Redis**
 
 [快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/schema.sql) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
+
+## 第二阶段 · 一笔 268 元订单如何退款
+
+在「个人信息 → 我的钱包」模拟充值 300 元，买家预订耳机，卖家接单。买家点击「模拟支付」，余额变为 32 元。确认收货后，卖家能看到 268 元待结算收入。买家上传凭证，卖家提出异议，管理员核对后同意退款，买家余额回到 300 元。全部操作仅使用虚拟金额。
+
+| 业务 | 关键规则 | 代码入口 |
+| --- | --- | --- |
+| 交易互评与信用 | 完成订单后双方各评一次，1–5 星。按收到的评价计算信用，初始 80 分 | [ReviewService](src/main/java/cn/campustrade/order/ReviewService.java) |
+| 模拟钱包 | 充值防重、支付按订单计价、取消自动退回、收货后 7 天保护、定时结算和收支流水 | [WalletService](src/main/java/cn/campustrade/wallet/WalletService.java) |
+| 售后与纠纷 | 订单双方及管理员可查看凭证。申请后暂停结算，卖家可同意或转仲裁。线下付款只记录协商结果 | [SupportService](src/main/java/cn/campustrade/support/SupportService.java) |
+| 举报与审核 | 保留举报时的标题、描述、封面。支持驳回、封禁商品、停用普通卖家，举报人可查看记录 | [ReportService](src/main/java/cn/campustrade/support/ReportService.java) |
+
+```mermaid
+flowchart LR
+    A[模拟支付] --> B[暂存]
+    B -->|面交前取消| C[全额退回]
+    B -->|确认收货| D[七天保护]
+    D -->|到期或买家提前结算| E[卖家入账]
+    D -->|申请售后| F[暂停结算]
+    F -->|售后通过| C
+    F -->|管理员驳回| E
+```
 
 ## 第一阶段 · 从看图到约好面交
 
@@ -13,7 +35,7 @@
 | 收藏商品，切到卖家降价 | 收藏不占库存，改价和写通知一起成功或回滚 | [FavoriteMapper](src/main/java/cn/campustrade/mapper/FavoriteMapper.java) |
 | 在商品页发私信，从订单继续聊 | 两个入口复用会话，消息入库后通过 WebSocket 提示刷新。支持未读数、已读回执和历史翻页 | [ChatService](src/main/java/cn/campustrade/chat/ChatService.java) · [ChatSocket](src/main/java/cn/campustrade/chat/ChatSocket.java) |
 | 约图书馆面交，再改到教学楼 | 新提议需对方确认。版本号阻止旧页面错误确认，订单原地点保留 | [MeetingService](src/main/java/cn/campustrade/order/MeetingService.java) |
-| 上传多张照片并更换封面 | 每件最多 6 张，检查照片归属，按比例缩小大图，键盘或滑动切图 | [PhotoController](src/main/java/cn/campustrade/catalog/PhotoController.java) · [Carousel](web/src/Carousel.vue) |
+| 上传多张照片并更换封面 | 每件最多 6 张，检查照片归属，按比例缩小大图，键盘或滑动切图 | [ImageCodec](src/main/java/cn/campustrade/common/ImageCodec.java) · [Carousel](web/src/Carousel.vue) |
 
 ## 一辆自行车，八个人同时下单
 
@@ -37,7 +59,7 @@
 | 买卖双方 | 文字私聊、预约、确认与改约，接收变更提醒 |
 | 买家 | 收藏、接收降价提醒、下单、查看我买到的、取消订单、确认收货和查看通知 |
 | 卖家 | 上传多图、设置封面、发布商品、编辑、下架、查看我卖出的、接单和取消 |
-| 管理员 | 管理用户和商品、查看订单、取消进行中的订单 |
+| 管理员 | 管理用户和商品、查看订单、取消进行中的订单、仲裁售后、处理举报 |
 
 ```mermaid
 stateDiagram-v2
@@ -96,9 +118,9 @@ cd CampusTrade
 
 ## 运行测试与部署
 
-- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第一阶段完整回归在本地通过 204 项测试，详见[验收记录](docs/05-验收与接口.md)。
+- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第二阶段完整回归在本地通过 222 项测试，详见[验收记录](docs/05-验收与接口.md)。
 - 在独立演示库运行 `python scripts/smoke.py 18081`，脚本会创建测试账号、订单和商品。请用实际服务端口替换 18081。
-- [浏览器验收脚本](scripts/phase-one.cjs) 使用独立的买卖双方窗口。复现方法见[运行与部署手册](docs/运行与部署.md)。
+- [第一阶段双窗口验收](scripts/phase-one.cjs) 和 [第二阶段三角色验收](scripts/phase-two.cjs) 均使用独立浏览器会话。复现方法见[运行与部署手册](docs/运行与部署.md)。
 - 使用 MySQL 8 和 Redis 时，可在 PowerShell 执行下面的 Docker Compose 命令。脚本会创建本机密钥文件，数据库与缓存使用独立容器。环境变量、超时配置和排错方法见[运行与部署手册](docs/运行与部署.md)。
 
 ```powershell

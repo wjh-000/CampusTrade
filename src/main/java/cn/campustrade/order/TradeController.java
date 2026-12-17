@@ -2,6 +2,7 @@ package cn.campustrade.order;
 
 import cn.campustrade.common.*;
 import cn.campustrade.mapper.NoticeMapper;
+import cn.campustrade.support.SupportService;
 import cn.campustrade.model.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -37,8 +38,11 @@ public class TradeController {
     private final OrderService service;
     private final NoticeMapper notices;
     private final MeetingService meetings;
+    private final SupportService support;
 
-    public TradeController(OrderService service, NoticeMapper notices, MeetingService meetings) {
+    public TradeController(OrderService service, NoticeMapper notices, MeetingService meetings,
+                           SupportService support) {
+        this.support = support;
         this.meetings = meetings;
         this.service = service;
         this.notices = notices;
@@ -56,6 +60,7 @@ public class TradeController {
             @RequestParam(defaultValue="10") int size) {
         var result = service.list(user.id, selling, page, size);
         meetings.attach(result.rows());
+        support.attach(user.id, result.rows());
         return Api.ok(result);
     }
 

@@ -878,3 +878,13 @@ summary {
     gap: 6px;
   }
 }
+
+.profile-links {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.profile-links .soft { padding: 6px; font-size: 14px; }
+.profile-links .red {grid-column: 3;}
+.record p {overflow-wrap:anywhere;white-space:pre-wrap;}

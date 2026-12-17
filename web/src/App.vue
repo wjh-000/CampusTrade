@@ -19,6 +19,9 @@ import Market from './Market.vue'
 import Editor from './Editor.vue'
 import Board from './Board.vue'
 import ChatPanel from './ChatPanel.vue'
+import WalletPanel from './WalletPanel.vue'
+import Reports from './Reports.vue'
+import Reputation from './Reputation.vue'
 import { useChat } from './useChat'
 
 const view = ref('market')
@@ -29,6 +32,9 @@ const headings: Record<string, string> = {
   chats: '消息中心',
   mine: '我的发布',
   admin: '管理工作台',
+  wallet: '我的钱包',
+  reputation: '我的信用',
+  reports: '我的举报',
 }
 const modal = ref('')
 const query = ref('')
@@ -236,13 +242,17 @@ onUnmounted(() => clearInterval(timer))
       :online="online"
       @changed="refreshCount"
     />
+    <WalletPanel v-else-if="view === 'wallet'" :key="revision" />
+    <Reports v-else-if="view === 'reports'" :key="revision" :admin="false" />
+    <Reputation v-else-if="view === 'reputation' && user" :key="revision" :id="user.id" />
     <Board
       v-else
-      :key="view === 'orders' ? 'orders' : revision"
+      :key="view"
       :refresh="revision"
       :view="view"
       @changed="refreshCount"
       @chat="chat"
+      @wallet="go('wallet')"
     />
   </main>
   <footer class="wrap row between">
@@ -308,7 +318,10 @@ onUnmounted(() => clearInterval(timer))
     >
       {{ modal === 'login' ? '没有账号？立即注册' : '已有账号？返回登录' }}
     </button>
-    <div v-else class="row between">
+    <div v-else class="profile-links">
+      <button class="soft" @click="go('wallet')">我的钱包</button>
+      <button class="soft" @click="go('reputation')">我的信用</button>
+      <button class="soft" @click="go('reports')">我的举报</button>
       <button class="link" @click="go('mine')">我的发布</button>
       <button class="link red" @click="logout">退出登录</button>
     </div>

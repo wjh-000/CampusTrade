@@ -37,12 +37,45 @@ table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;borde
 </tr>
 <tr>
 <td>管理员</td>
-<td>查看用户、商品和订单列表，停用普通账号、封禁商品、取消未结束的订单</td>
+<td>查看用户、商品和订单列表，停用普通账号、封禁商品、处理举报与售后、取消未结束的订单</td>
 <td>不能从管理端替买家确认收货，不能回退已完成的订单</td>
 </tr>
 </tbody>
 </table>
 <p>买家和卖家是<strong>相对某一笔订单的身份</strong>。账号 buyer 和 seller 只是为了练习，普通账号都可以扮演两种身份。学校和校区由用户填写，没有学校认证或自动同校隔离。</p>
+<h2>第二阶段 · 耳机有问题，268 元去哪了？</h2>
+<p><strong>先准备三个身份。</strong> 用普通窗口登录买家，再用独立的隐私窗口登录卖家，用另一个浏览器登录管理员。也可以在同一窗口点头像切换演示身份。请用全新的演示库，下面按商品初始价格走一遍。</p>
+<ol>
+<li><strong>买家充值。</strong> 点头像 →「我的钱包」→「模拟充值」，填 300。钱包是练习用的数字账本，不需要银行卡，不能转出真钱。下面每一条收支叫一笔“流水”，上面能看到变化后的余额。</li>
+<li><strong>下单和付款。</strong> 买家找到 268 元耳机下单。卖家在「订单 → 我卖出的」接单。买家刷新订单，点「模拟支付」，确认后可用余额为 32 元，卖家看到 268 元待结算。这笔钱暂时由系统保管，任何一方取消未完成订单，都会把它退回买家。也可保持原来的线下付款流程，二选一。</li>
+<li><strong>面交和互评。</strong> 验货后由买家确认收货。双方分别点「评价对方」，打 1–5 星并写下感受。每人每单一次。买家给卖家打 4 星，卖家信用从 80 变 81 分。在「对方信用」、商品详情「查看卖家信用」或自己的「我的信用」可以核对。星级是收到的平均分，信用分按每条评价加减，两者含义不同。</li>
+<li><strong>申请售后。</strong> 收货后发现一侧耳机没声音，买家在 7 天内点「申请售后」，填原因，按需附一张图片。请使用演示图片，避免出现联系方式。系统暂停把钱交给卖家，凭证仅供这一单的双方和管理员查看。</li>
+<li><strong>协商或仲裁。</strong> 卖家点「处理售后」。认同就同意，存在异议就说明理由并转交管理员。管理员进入「管理 → 售后仲裁」核对凭证、填写意见并作决定。仲裁就是请第三方来判定这次申请是否成立。未答复的申请管理员也可介入。</li>
+<li><strong>对账。</strong> 同意退款时，买家回到 300 元，卖家这笔待结算变为零。若管理员驳回，卖家收到 268 元，买家仍有 32 元。两种处理只能发生一种。已完成订单保留历史记录，商品不会因退款自动重新上架，实物归还由双方协商。</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>另一种走法</th>
+<th>会发生什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收货后没有售后</td>
+<td>满 7 天后后台分批结算。买家也可点「提前结算」，确认后就不能再发起售后</td>
+</tr>
+<tr>
+<td>当面用线下方式付款</td>
+<td>可以申请售后并记录处理意见，双方线下处理款项，模拟钱包余额不会变</td>
+</tr>
+<tr>
+<td>商品还没买，发现描述不实</td>
+<td>登录后打开他人商品，点「举报商品」。管理员在「举报审核」可驳回、封禁商品，严重时可同时停用普通卖家。举报人从头像 →「我的举报」查看结果</td>
+</tr>
+</tbody>
+</table>
+<p><strong>分清售后和举报。</strong> 售后解决自己这笔交易的争议，举报针对商品内容和账号行为。管理员封禁一件商品不会自动修改过往订单或退款。</p>
 <h2>第一阶段 · 用两个窗口约一次图书馆面交</h2>
 <p>用普通窗口登录「买家」，再用独立的隐私窗口登录「卖家」。两边分别保留自己的登录状态，切换窗口就能看见对方的操作。</p>
 <ol>
@@ -61,7 +94,7 @@ table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;borde
 <li>点进耳机，看成色、地点、剩余数量。数量填 1，点「确认下单」。看到「待接单」，说明这件物品已为你保留。回到市集，库存为零的商品不再展示，卖家的「我的发布」仍能查看它。</li>
 <li>点头像切换到卖家。点「订单」→「我卖出的」→「接单」→「确认」。现在双方看到「待面交」。交接地点已经保存在这笔订单里。</li>
 <li>切换回买家，进入「订单」→「我买到的」。在模拟完成现场验货、付款后点「确认收货」。看到「已完成」后，这一单不能再取消。「消息」里能看到下单、接单、确认三次变化。</li>
-<li>另选一件商品重复下单，这次立即点「取消订单」。回市集查看商品是否重新出现。最后用「管理员」查看三类管理列表。只在测试账号上练习停用。</li>
+<li>另选一件商品重复下单，这次立即点「取消订单」。回市集查看商品是否重新出现。最后用「管理员」查看管理列表和审核队列。只在测试账号上练习停用。</li>
 </ol>
 <p><strong>自己卖一件商品</strong>　点「发布闲置」，输入名称、价格、库存、交接地点和描述。照片可选本机 JPG/PNG 或示例图。提交后在「我的发布」编辑、下架和重新上架。被管理员封禁的商品只能由管理端解封。表单中“库存”指当前可供新买家预订的数量，已预订的份数单独算。</p>
 <h2>看懂一笔订单的变化</h2>
@@ -1095,7 +1128,7 @@ cd CampusTrade
 </tr>
 <tr>
 <td><code>try / catch / finally</code>、多异常捕获、try-with-resources</td>
-<td>PhotoController、TraceFilter</td>
+<td>ImageCodec、TraceFilter</td>
 <td>已知异常转为用户可读结果，finally 用于释放资源。实现 AutoCloseable 的资源退出作用域自动关闭</td>
 </tr>
 <tr>
@@ -3510,8 +3543,95 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </tbody>
 </table>
 <p>上传完成后才会保存商品。移出附图会删除关联，已上传的文件仍在图片表中。后续可增加定时清理，但要先确认商品、附图和历史订单都不再引用它。</p>
+<h2>48. 第二阶段 · 一条评价怎么算信用</h2>
+<p><code>ReviewController → ReviewService.review → ReviewMapper.add → trade_review</code>。先查订单，确认当前人是买家或卖家，且订单已经完成，再从订单推导被评价人。数据库用 <code>UNIQUE(order_id,author_id)</code> 保证同一单每人最多写一次。页面隐藏按钮只是方便使用，后端规则仍然生效。</p>
+<table>
+<thead>
+<tr>
+<th>星数</th>
+<th>5</th>
+<th>4</th>
+<th>3</th>
+<th>2</th>
+<th>1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>对信用分的影响</td>
+<td>+2</td>
+<td>+1</td>
+<td>0</td>
+<td>−2</td>
+<td>−4</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>COUNT</code> 统计条数，<code>SUM</code> 求和，<code>CASE</code> 把星数翻译为分值。<code>COALESCE</code> 在没有评价时把空结果当作零。信用分从 80 起算，<code>Math.max/min</code> 把结果限定在 0–100。规则是本项目演示设定，未验证为真实信用模型。</li>
+<li>星级均值独立计算，<code>BigDecimal.divide</code> 配合 <code>RoundingMode.HALF_UP</code> 保留一位小数。没收到评价时平均分是空值，页面显示“暂无评分”。</li>
+<li><code>ReviewMapper.Entry</code> 只返回星数、文字、收到评价时的角色和时间，避免暴露订单和作者编号。评价文字对登录用户可见。交易双方自己填写的内容仍可能暴露身份。</li>
+</ul>
+<h2>49. 第二阶段 · 钱包、支付和流水</h2>
+<p>三个表分开读就容易理解。<code>wallet</code> 像钱包里的余额，<code>payment</code> 保存这笔订单的钱走到了哪一步，<code>wallet_entry</code> 像一页页收支明细。订单保留下单总价。付款接口只收订单号，后端自己取金额。</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+<th>下一步</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>没有支付记录</td>
+<td>未使用模拟钱包，兼容以前的线下订单</td>
+<td>待面交的买家可支付</td>
+</tr>
+<tr>
+<td><code>HELD</code></td>
+<td>已扣买家余额，暂存等待交接</td>
+<td>取消转退款，收货转保护</td>
+</tr>
+<tr>
+<td><code>PROTECTED</code></td>
+<td>已收货，7 天保护中</td>
+<td>售后冻结、到期结算或买家主动提前结算</td>
+</tr>
+<tr>
+<td><code>FROZEN</code></td>
+<td>售后处理中</td>
+<td>同意则退款，仲裁驳回则结算</td>
+</tr>
+<tr>
+<td><code>SETTLED</code> / <code>REFUNDED</code></td>
+<td>已经给卖家或退给买家</td>
+<td>结束，不允许再次转账</td>
+</tr>
+</tbody>
+</table>
+<p><strong>跟读一次扣款。</strong> <code>WalletService.pay</code> 先锁订单，确认买家和待面交状态，已有支付记录就不再扣钱。<code>payment.order_id</code> 是主键，保证一单一条。<code>ensure</code> 用 <code>INSERT … ON DUPLICATE KEY UPDATE</code> 在第一次用钱包时补一行，已有余额不会被重置。<code>lock</code> 锁定钱包记录。<code>adjust</code> 把“余额加上本次变化不得小于零”写入更新条件，最后 <code>record</code> 保存正负金额和变化后余额。金额使用十进制，避免用浮点近似数结算。</p>
+<ul>
+<li><strong>两把锁各管什么。</strong> 同一订单双击支付靠订单锁与唯一主键。不同订单花同一笔钱，靠钱包行锁和余额条件。如果更新影响零行，就回滚整个事务，支付记录也不会留下。</li>
+<li><strong>幂等。</strong> 相同请求重试只得到一次业务结果。充值用 <code>requestId</code> 标识一次操作，金额改变必须换号。付款、退款、收款用订单号做业务标识。流水对用户、类型和标识设联合唯一约束。关闭网页后重新发起充值会生成新号，网络异常时可先核对流水。</li>
+<li><strong>事务传播。</strong> <code>@Transactional</code> 让一组写入共同提交或回滚。<code>Propagation.MANDATORY</code> 表示必须加入调用方已经开启的事务。取消订单和归还库存、退回余额、写通知由同一次操作完成。</li>
+<li><strong>定时结算。</strong> <code>SettlementJob</code> 启动约 60 秒后开始，此后每轮结束再等 60 秒，按索引查最早到期的最多 100 条。每单单独开事务，<code>releaseDue</code> 加锁复查状态及时间，即使旧列表还留着已经退款的编号，也不会再付款。</li>
+</ul>
+<p><strong>练习</strong>　充值 50 元，两个订单各 29.90 元。一个支付成功后余额为 20.10 元，另一笔必须拒绝。重复请求同一成功订单也只能产生一条支出。可从 <code>PhaseTwoIntegrationTest</code> 查看断言。</p>
+<h2>50. 第二阶段 · 售后凭证与仲裁</h2>
+<ul>
+<li><code>service_case</code> 以订单号为主键，当前设计一单限一次售后。<code>OPEN</code> 等卖家处理，<code>DISPUTED</code> 等管理员仲裁，<code>APPROVED</code> 和 <code>REJECTED</code> 是已结束的两个结果。服务端按收货时刻计算期限，到了截止时刻即不再接收新申请。已经冻结的款项保留到有处理结果。</li>
+<li><code>SupportService.respond</code> 只接受卖家操作。<code>decide</code> 从管理接口进入，订单参与人不能裁决自己的订单。更新时同时匹配状态和管理员读到的 <code>updatedAt</code>。回复发生在同一毫秒时用 <code>Math.max(旧版本+1,当前时间)</code> 保证新版本更大。看到旧内容的管理员需要刷新后重审。</li>
+<li><code>MultipartFile</code> 接收可选的图片。<code>ImageCodec</code> 复用格式、像素上限与重新编码逻辑，<code>case_proof</code> 独立保存凭证。读取时先校验本人权限，再返回字节和 <code>Cache-Control: no-store</code>。前端用带令牌的 <code>fetch</code> 获取二进制对象，<code>URL.createObjectURL</code> 创建临时显示地址，<code>onUnmounted</code> 调用 <code>revokeObjectURL</code> 释放地址。</li>
+<li><code>OrderInfo</code> 是订单卡片的补充信息。<code>SupportMapper.facts</code> 用 <code>LEFT JOIN</code> 连接支付、售后、本人评价。即使旧订单缺少这些记录，也能保留在列表中。批量查询不读取图片或售后全文。</li>
+<li><strong>两种退款。</strong> 只有使用模拟钱包的订单才能把暂存款转回余额。线下面交只写协商结果。售后成功不会修改已完成订单的销量统计，也不会假设卖家收回了物品。</li>
+</ul>
+<h2>51. 第二阶段 · 举报、审核和账号停用</h2>
+<p><code>ReportService.submit</code> 核验商品版本，把标题、描述和封面复制到 <code>item_report</code>。后续编辑不会改掉证据。唯一键由举报人、商品和当时版本组成，能防止同一人对同一版本重复提交。库存变化也会增加版本，所以它不能取代频率限制。</p>
+<p><code>DISMISS</code> 只记录驳回意见。<code>BLOCK</code> 调用商品封禁逻辑并在提交后清理缓存。<code>SUSPEND</code> 还会停用普通卖家、增加令牌版本号，重新启用后旧令牌仍然失效。管理员不能审核与本人有关的举报。实际部署需要有其他管理员可接手。停用操作只封禁本次举报的商品，其他商品仍按各自状态展示。</p>
+<p><strong>页面与验证。</strong> <code>v-model.number</code> 获取数值输入，<code>computed</code> 根据身份和状态显示操作，<code>FormData</code> 把说明和图片一起提交。<code>MockMvc</code> 模拟接口请求，<code>MockMultipartFile</code> 模拟图片，<code>CyclicBarrier</code> 让两个测试请求同时出发。浏览器脚本再用三个独立登录会话检查可见金额、审核按钮与处理结果。</p>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
-<p>共 186 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
+<p>共 202 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
 <details><summary>01　请简单介绍项目。</summary><p>我做的是 CampusTrade，面向同校同学的二手物品交易平台。卖家发布，买家预订，卖家接单，双方当面交接后由买家确认。我最想讲的是只有一件商品时，系统怎样应对两个人同时买、同一个人重复点和双方同时取消。</p>
 </details><details><summary>02　它解决了什么具体问题？</summary><p>群里说一句“我要了”没有统一记录。我的系统会保存谁预订、按什么价格、什么时候失效。比如卖家在我下单后改价，我仍然按下单时的价格看历史订单。</p>
@@ -3524,7 +3644,7 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>09　前后端怎样协作？</summary><p>Vue 负责页面交互，TypeScript 声明数据形状。开发时 Vite 代理请求，交付时把编译后的网页放进 JAR。浏览器和后端使用同一来源，演示时只需要启动一个进程。</p>
 </details><details><summary>10　怎样设计响应和错误码？</summary><p>成功返回 code、message、data。未登录用 401，知道身份却无权限用 403，找不到商品用 404，库存冲突用 409，输入格式错误用 400。未知异常给用户通用提示，详细信息留在服务端。</p>
 </details><details><summary>11　为什么要分请求对象和数据库实体？</summary><p>拿注册来说，客户端能填账号、密码、昵称和校区，不能自己指定管理员角色。我用 Register 只接收允许的字段，角色在后端决定。返回账号时再隐藏密码摘要和令牌版本。</p>
-</details><details><summary>12　你是怎么设计数据库的？</summary><p>现在有十张表。原来的 account、photo、item、trade_order 和 notice 负责账号、照片、商品、订单和通知。第一阶段新增收藏、会话、私信、预约和附图五张表。一名用户可以发多件商品，一件商品可以有多张历史订单。订单分别记录买家和卖家，通知单独记录接收人和已读状态。图片字节也单独放，避免列表把整张图读出来。</p>
+</details><details><summary>12　你是怎么设计数据库的？</summary><p>现在有十七张表。第二阶段增加交易评价、钱包、流水、支付、售后、凭证和举报七张表。原来的 account、photo、item、trade_order 和 notice 负责账号、照片、商品、订单和通知。第一阶段新增收藏、会话、私信、预约和附图五张表。一名用户可以发多件商品，一件商品可以有多张历史订单。订单分别记录买家和卖家，通知单独记录接收人和已读状态。图片字节也单独放，避免列表把整张图读出来。</p>
 </details><details><summary>13　为什么不物理删除商品？</summary><p>同一件商品可能已经有订单，删除会破坏关联，还会影响售后排查。我把主动下架和平台封禁区分开，订单里保留标题、价格、封面、地点这些快照。</p>
 </details><details><summary>14　库存为零是不是下架？</summary><p>我分开处理。库存为零表示暂时没有可卖数量，取消订单后可能重新出现。下架表示卖家暂时不想卖，取消归还库存也不应该把它重新上架。</p>
 </details><details><summary>15　金额为什么不用 double？</summary><p>金额需要按十进制准确计算。我用 BigDecimal 乘数量，数据库用 DECIMAL。比较旧请求和新请求时用 compareTo，这样 19.90 和 19.9 被当成相同金额。</p>
@@ -3576,8 +3696,8 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>58　还有什么工程细节？</summary><p>Windows 上正在运行的 JAR 可能被进程占用，导致 Maven 重新打包时无法重命名。我把 target 构建目录和演示副本分开。还有一次格式化改写了 Vue 的多语句事件，类型检查通过但打包失败，最后改成显式函数并重新构建。</p>
 </details><details><summary>59　Docker 做到什么程度？</summary><p>我准备了多阶段 Dockerfile 和 Compose，分别构建网页、Java 和运行镜像。Compose 为数据库、缓存和应用分别配置了健康检查。我验证了配置解析和 Java 探针，也单独跑通过 MySQL 和 Redis 联调。Docker 守护进程没有运行，所以整套容器启动还需另验。</p>
 </details><details><summary>60　如何从教学项目走向真实上线？</summary><p>我会先补配置和权限边界，关闭公开演示入口，做好日志脱敏、限流、备份和版本化迁移。再用真实规模的测试数据观察瓶颈，决定是优化 SQL、增加图片存储服务，还是改消息机制。</p>
-</details><details><summary>61　你觉得项目最大的不足是什么？</summary><p>目前支持面交预约和改约，还缺少真实校园身份认证和争议处理。工程上使用数据库锁和单实例私信推送。优点是容易验证一致性，缺点是热门商品竞争和大量在线用户会造成压力。</p>
-</details><details><summary>62　如果增加在线支付，需要改什么？</summary><p>我会先把支付记录与交易状态分开，明确支付成功、失败、超时和退款。支付平台通知可能重复到达，因此要有独立流水号、验签、金额核对和幂等更新。现在的项目不涉及真实资金，这些属于后续方案。</p>
+</details><details><summary>61　你觉得项目最大的不足是什么？</summary><p>目前支持面交、交易互评和争议处理。校园身份由个人填写，信用分是简化规则，模拟钱包不处理真实资金。工程上使用数据库锁和单实例私信推送。优点是容易验证一致性，缺点是热门商品竞争和大量在线用户会造成压力。</p>
+</details><details><summary>62　如果增加在线支付，需要改什么？</summary><p>目前已经把模拟支付记录与订单状态分开。如果接入真实渠道，还要区分渠道已扣款、本地状态未知、回调超时等情况。支付平台通知可能重复到达，因此要有独立流水号、验签、金额核对和幂等更新。现在的项目不涉及真实资金，这些属于后续方案。</p>
 </details><details><summary>63　你个人完成了哪些部分？</summary><p>我会据实区分辅助生成、自己理解、修改和测试的部分。比如我能现场画出下单和取消的过程，再用测试解释哪条 SQL 防止库存重复恢复。没有亲手做过的环节，我会说明当前掌握程度，不把演示项目说成线上工作经历。</p>
 </details><h2>第 1 轮 · 参数校验追问</h2>
 <details><summary>64　有了 @Min 和 @Max，为什么还会接受 1.9 件？</summary><p>我排查后发现请求要先被 Jackson 转成 Java 对象，再执行范围校验。旧配置可能先把 1.9 截成 1，校验拿到的就是 1。我关掉浮点数到整数的宽松转换，再把转换错误和范围错误统一成用户能读懂的提示。</p>
@@ -3737,27 +3857,46 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>184　追问，刚改约就取消订单，会留下能确认的预约吗？</summary><p>预约操作先锁住订单，要求状态是待面交。取消先成功，预约就被拒绝。改约先成功，随后取消，记录会保留但不再出现在有效预约里，再点确认也会被拒绝。库存恢复归订单模块负责。</p>
 </details><details><summary>185　多个图片编号是用户传来的，怎样判断真是他的照片？</summary><p>我先区分内置示例图和上传照片。对上传的编号，在照片表里按当前用户和编号集合一起查，数量必须完全一致。封面和附图也要一起去重。上传时再看真实格式和像素，限制长边，降低展示大图的开销。</p>
 </details><details><summary>186　开发中发现过什么实际问题？如何证明修好了？</summary><p>最后一件商品被预订后，市集会把它隐藏。买卖双方如果之前没聊过，就失去了联系入口。我在进行中的订单上补了联系按钮。测试先下单让库存变零，再从卖家订单和买家订单分别打开，核对两个入口指向同一会话，第三方访问会失败。</p>
+</details><h2>第二阶段 · 模拟交易、信用与争议处理</h2>
+<details><summary>187　这一阶段最值得介绍的改动是什么？</summary><p>我把一笔交易拆成了三件可以分别核对的事。订单记录物品交接，支付记录模拟款项去向，售后记录谁提出了什么问题、最后怎样处理。比如订单已经收货，付款仍在保护期内。这时申请售后可以暂停结算，订单的交接记录不需要改掉。</p>
+</details><details><summary>188　为什么不用一个字段存订单和支付的所有状态？</summary><p>同样一笔已完成订单，可能是线下付款、模拟款暂存、正在处理退款，也可能已经结算。全放进一个字段，每加一种支付方式，原来判断库存、取消和收货的代码都要跟着改。我让三个模块通过订单编号关联，关键状态一起在事务里更新。</p>
+</details><details><summary>189　怎么避免用户修改付款金额？</summary><p>接口只让买家提交订单编号，登录身份由服务器解析，金额从订单里拿。之前买家下单时已经把单价、数量和总价保存下来，所以卖家后来改商品价格也不会影响这一单。余额和库存分别有自己的更新条件。</p>
+</details><details><summary>190　追问，连续点击付款五次会怎样？</summary><p>同一笔订单的支付先锁住订单行，再检查是否已经有支付记录。有就不再扣款。数据库还把订单编号作为支付表主键。实测里我对一笔已成功付款的订单并发重试了五次，余额没有再次减少。</p>
+</details><details><summary>191　追问，两笔不同订单各自拿到订单锁，会不会把同一个钱包扣成负数？</summary><p>订单锁只管各自那一单。我还会锁住买家的钱包，并用带非负条件的更新语句扣钱。实测里面，余额五十元，两笔订单各二十九元九角，同时付款一笔成功、一笔冲突，最后剩二十元一角。失败那笔的支付记录也要回滚。</p>
+</details><details><summary>192　为什么余额之外还要存流水？</summary><p>余额能说明现在有多少钱，流水能说明怎么来的。我会保存用户、业务类型、关联订单、正负金额和操作后的余额。比如演示耳机订单，先加三百，再减二百六十八，退款后再加二百六十八。最后余额和流水能相互核对。它是教学账本，不能直接当支付机构的账务系统。</p>
+</details><details><summary>193　追问，怎么保证取消订单和退款一起成功？</summary><p>我让订单操作开启事务，在里面变更订单、恢复库存、退回模拟余额、写流水和通知。钱包里的关联操作要求已有事务。任何一步抛出业务异常都一起回滚，已经取消的单也不能再次走取消流程。</p>
+</details><details><summary>194　为什么确认收货没有直接把模拟款给卖家？</summary><p>这是一个演示规则。我希望买家有七天检查商品，发现问题时能从暂存款里退款。卖家先看到待结算金额，期间不能消费。保护到期后后台结算，买家也可以主动提前结束保护。代价是卖家不能马上拿到可用余额。</p>
+</details><details><summary>195　追问，定时结算和售后申请同时发生怎么办？</summary><p>两个入口先锁同一张订单，再检查支付状态和时间。保护期内提出有效申请，就把款项冻结。定时任务就算提前拿到了这笔编号，加锁后也要复查。过了截止时间，哪怕后台还没来得及结算，新申请也不能再进入。测试直接传入截止前一毫秒和截止时刻，避免真的等待七天。</p>
+</details><details><summary>196　卖家拒绝退款，接下来是什么流程？</summary><p>卖家写明理由，申请进入待仲裁，款项继续冻结。管理员核对双方意见和凭证，决定退款或者结算。管理员本人参与的订单要回避。线下付款只记录处理结果，不给用户凭空增加钱包余额。</p>
+</details><details><summary>197　追问，两个管理员看到了相同的材料，一个同意、另一个驳回呢？</summary><p>我会让后台同时检查申请状态和打开页面时的版本。先成功的操作把它变成已结束状态，后一个收到冲突，需要刷新。卖家在管理员查看期间提交新回复，也会改变版本，避免管理员没看过新材料就做决定。</p>
+</details><details><summary>198　为什么售后图片不直接复用商品图片地址？</summary><p>商品照片允许游客查看，售后图片可能含个人信息。两类图片可以共用解码和缩小逻辑，但我把凭证存在独立表里，只允许本单双方和管理员经身份检查读取。我还测了未登录和无关账号访问，分别返回 401 和 404。</p>
+</details><details><summary>199　怎么避免恶意刷评价？</summary><p>目前只允许已完成订单的双方互评，每人每单一次，被评价人从订单推导。信用分按收到的星级计算，初始八十分，最高一百分。它能限制同一订单的重复评价，还不能防止两个人反复虚构交易。后续可以限制同一对用户短时间内评价对信用的影响，并增加异常交易核查。</p>
+</details><details><summary>200　售后和举报能不能共用一个审核表？</summary><p>它们都有原因和审核结果，不过对象和后果不同。售后绑定订单，可能涉及退款，只有订单买家能发起。举报针对商品内容，其他登录用户也能提交。举报结论影响商品和账号，不应直接改动交易资金。</p>
+</details><details><summary>201　追问，卖家在举报后改掉商品描述怎么办？</summary><p>提交时保存商品当时的版本、标题、描述和封面。管理员能看到提交举报那一刻的内容。封禁时还会清理商品缓存。对严重违规的普通卖家，可以同时停用账号并增加令牌版本，重新启用后也要重新登录。</p>
+</details><details><summary>202　如果要把模拟钱包接到真实支付渠道，你还缺什么？</summary><p>现在所有金额都在同一个数据库里，事务可以一起提交。外部支付平台的扣款不受我这里的事务控制。后续需要独立的渠道订单号、验签、重复通知处理、主动查单、对账和异常补偿，还需要完整的安全与合规评审。当前项目只演示流程，没有接入真实资金。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
-<h2>1 分钟 · 第一阶段快速介绍</h2>
-<p>CampusTrade 是一个校园二手交易平台。比如同学想买一副耳机，可以先看多张实拍图，收藏等降价，私聊问成色，再下单。卖家接单后，双方约好面交时间和地点，验货付款后由买家确认收货。</p>
-<p>后端用 Java 17 和 Spring Boot。最后一件商品靠数据库条件更新防止超卖。私信先保存，提交成功后再通过 WebSocket 长连接提示对方刷新，离线也能补看。我还给预约加了版本号，避免卖家刚改地点，买家却在旧页面误确认。</p>
-<p>项目源码和测试都放在 GitHub 上。我用两个独立窗口跑过完整交易，也验证了八个买家抢一件商品时只有一单成功。</p>
-<h2>3 分钟 · 第一阶段深入介绍</h2>
-<p><strong>开头，约 30 秒</strong></p>
-<p>CampusTrade 解决的是校园里当面买卖闲置的几个小麻烦。比如我在群里看中一副耳机，想看耳罩磨损的细节，想问能不能便宜点，还要确认卖家会不会先卖给别人。在平台上，我能看实拍图、收藏商品、收到降价提醒，也能从详情页直接找卖家聊。只有下单成功才预留库存，收藏和聊天都不会把商品占住。</p>
-<p><strong>订单，约 40 秒</strong></p>
-<p>我用 Java 17 和 Spring Boot 做后端，MyBatis-Plus 操作数据库。Redis 缓存商品详情和热门列表。买家下单时，我会回到数据库核对价格、上架状态和库存，扣减成功才创建订单。同一个买家网络断了重新提交，就通过买家编号和请求号找原订单。卖家默认有三十分钟接单，过期没接就释放库存。超时和取消都要校验旧状态，避免一件商品被归还两次。</p>
-<p><strong>私信，约 45 秒</strong></p>
-<p>这次扩展里我重点做了私聊。假设两个人都问同一副耳机的情况，两个买家的聊天记录必须分开，所以我用商品和买家的组合确定会话。发消息时从会话推导收件人，把消息和列表摘要放在同一个事务里保存。等提交成功，服务器再通过 WebSocket 这条长连接提醒在线的双方刷新。正文通过登录接口取，用户离线时记录也在。还遇到一个实际问题，最后一件商品被预订后就从市集消失了，所以我给进行中的订单也加了联系入口，双方能接着之前的话题聊。</p>
-<p><strong>面交，约 40 秒</strong></p>
-<p>卖家接单后，买家可以约图书馆北门，卖家也可以改到南门。假设买家一直开着旧页面，我不希望他按一下确认就同意了自己没看过的地点。于是每次提议或确认都会把预约版本加一，操作前先锁住订单并核对版本，不一致就要求刷新。确认预约只代表双方同意安排。验货、付款都在线下，最后由买家确认收货。</p>
-<p><strong>验证与边界，约 25 秒</strong></p>
-<p>我在本地做过八人抢一件和双方同时改约的测试，也用两个浏览器窗口跑过从发布到收货的过程。代码、部署说明和复现脚本都在 GitHub。现在实时提醒按单个服务实例设计，后面如果有多台服务器，就需要把消息变化通知转发到用户连接的那台机器。</p>
+<h2>1 分钟 · 第二阶段快速介绍</h2>
+<p>CampusTrade 是一个用 Java 17 和 Spring Boot 开发的校园二手交易平台。买家可以看多张实拍图、收藏等降价、私聊卖家，再下单约时间面交。交易后双方能互评，遇到问题可以上传凭证、申请售后。</p>
+<p>我重点处理了库存和模拟支付的并发问题。最后一件商品靠数据库条件更新防止超卖。同一订单重复支付通过订单锁和唯一键防重，不同订单同时付款还要检查钱包余额。用 MySQL 测试时，五十元余额同时付两笔二十九元九角的订单，只有一笔成功。</p>
+<p>项目还支持管理员仲裁和举报审核。代码、测试和本地启动说明已经放在 GitHub，钱包只用模拟金额。</p>
+<h2>3 分钟 · 第二阶段深入介绍</h2>
+<p><strong>场景与选型，约 35 秒</strong></p>
+<p>我做的 CampusTrade 是一个校园二手交易平台。比如我想买一副耳机，先看耳罩的特写，收藏后等降价，再问卖家能不能试戴。商量好后，我下单预留库存，卖家接单，我们再约面交时间。后端用 Java 17 和 Spring Boot，MyBatis-Plus 操作 MySQL，Redis 缓存商品详情和热门榜。私信先保存，等事务提交后再通过 WebSocket 提示对方刷新。</p>
+<p><strong>为什么把三个状态分开，约 35 秒</strong></p>
+<p>我把订单、支付、售后分开记录。订单回答的是东西有没有交到买家手上。支付回答的是模拟款项在哪。售后回答的是有争议时由谁处理。比如我模拟充值三百元，支付二百六十八元买耳机，余额还剩三十二元。验货确认后，订单已经完成，卖家在钱包里看到的是待结算收入。系统保留七天的售后时间，买家也可以提前结束保护。</p>
+<p><strong>并发与重试，约 45 秒</strong></p>
+<p>有两类竞争需要区分。同一个订单，用户点了两次付款，我先锁住订单查支付记录，已经处理就不再扣款。两笔不同订单同时付款，锁的是不同订单，这时候还得锁同一个钱包，并且更新时要求扣完余额不能小于零。我在本地 MySQL 上用五十元同时付两笔二十九元九角的订单，只有一个成功，最后剩二十元一角。对成功的订单再并发重试五次，余额没有再变。每次余额变动和流水都在一个事务里保存。</p>
+<p><strong>异常分支，约 40 秒</strong></p>
+<p>假如耳机一边没声音，买家可以附上图片申请售后。凭证单独保存，只让订单双方和管理员查看。申请后先暂停结算，卖家可以同意退款，也能说明异议请求仲裁。管理员裁决时要核对当前状态和版本，防止两个人给同一笔申请做相反决定。退款通过后，买家余额回到三百元，商品不会自动重新上架。原本选择线下付款的单子，只记录处理意见。</p>
+<p><strong>验证和边界，约 25 秒</strong></p>
+<p>我用三个独立浏览器会话跑过交易、互评、争议退款和举报封禁。项目在 GitHub 有源码和复现脚本。当前信用分是简单的星级加减规则，钱包也只模拟资金流转。真实支付还需要外部通知验签、对账和补偿机制。</p>
 <h2>仓库部署 &amp; 开源 · 面试官追问时接着讲</h2>
 <p>我把源码、测试和构建方法一起放到公开仓库里。推送后用远端提交编号核对版本。别人可以在自己的电脑上复现交易，公开仓库本身不会运行这套后端。现在没有给整个项目加开源许可证，所以我在简历里写“源码公开，可本地复现”。</p>
 <p>演示时打开 <a href="https://github.com/wjh-000/CampusTrade">仓库首页</a>，先用订单流程图解释交易，再从项目亮点里的链接跳到库存条件更新和状态判断。需要说明如何运行时，展示启动命令和就绪检查即可。</p>
-<h2>接着演示的 4 个动作</h2>
+<h2>第二阶段现场演示</h2>
+<p>买家模拟充值 300 元，买耳机支付 268 元。切卖家看待结算收入，切买家看可用余额，再各自写一条评价。买家申请售后，卖家说明异议，管理员同意退款。回到买家钱包，指出充值、扣款、退款三条流水。最后从商品页举报另一件商品，说明它与订单售后的权限区别。</p>
+<h2>基础流程的 4 个动作</h2>
 <ol>
 <li>卖家发布两张照片，买家收藏，卖家降价。打开两个窗口展示私聊、离线消息和未读数变化。</li>
 <li>买家预订，卖家在「我卖出的」接单，在订单里演示预约、改约和重新确认。指出真正的权限判断在 <code>OrderPolicy.next</code>。</li>
@@ -3770,6 +3909,7 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <li>使用 Spring Boot、Spring Security、JWT 和 MyBatis-Plus 实现商品检索、发布管理、面交订单状态流转与站内交易通知。</li>
 <li>基于 MySQL 条件更新、买家与请求号联合唯一键、事务和状态校验处理并发预订与重复取消，使用 Redis 缓存详情和热门列表。</li>
 <li>用 WebSocket 发送私信刷新提示，基于参与人校验、唯一请求号和分页游标实现可补读的商品私信。使用订单行锁和预约版本校验避免旧页面误确认。</li>
+<li>使用订单行锁、钱包余额条件更新和唯一流水键处理模拟支付重试。实现七天保护期、定时结算、售后冻结及争议审核，区分公开图片和私有凭证。</li>
 <li>在独立测试库复现多买家争抢单件库存、相同请求重试和双方并发取消。若本人已复测，可写入实际观察到的结果和环境。</li>
 </ul>
 <p>不用把技术栈全部背出来。面试官追问时，选一个你能打开源码、讲清失败路径并现场修改的点展开。</p>
@@ -6078,6 +6218,112 @@ git ls-remote origin refs/heads/main
 <h3>长连接与复现</h3>
 <p><code>/ws/chat</code> 使用与页面一致的主机和端口。首个文本帧为登录令牌本身，成功返回 <code>ready</code>，有变更返回 <code>sync</code>，客户端用 <code>ping</code> 保持连接。服务器不通过长连接下发消息正文。断线后浏览器自动尝试重连并读取记录。</p>
 <p>从 <code>docs/运行与部署.md</code> 的“第一阶段浏览器验收”重新运行。测试脚本会改动演示数据，请每次使用空的独立演示库。手机场景使用桌面浏览器窄窗口，未做真实手机硬件测试。</p>
+<h2>第二阶段 · 交易信用、模拟钱包、售后与举报验收</h2>
+<p><strong>构建基线</strong>　Windows、Vue 3、Node 24、Maven Wrapper、JDK 24 编译目标 17。前端类型检查与生产构建通过，后端 <code>clean package</code> 通过。Java 17 启动，<code>/v3/api-docs</code> 返回 44 条 HTTP 路径、56 个操作。WebSocket 单独验收。</p>
+<table>
+<thead>
+<tr>
+<th>验证方式</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JUnit 5</td>
+<td>共 222 项，失败、错误、跳过均为 0。新增 <code>PhaseTwoIntegrationTest</code> 18 项</td>
+</tr>
+<tr>
+<td>新版浏览器脚本</td>
+<td>Edge 买家 390、卖家 1150、管理员 1280 像素宽度。充值 300，耳机付款 268，完成互评，4 星对应卖家信用 81。买家附图申请，卖家异议，管理员查凭证同意，买家恢复 300。另一次举报封禁自行车，结果对举报人和卖家可见</td>
+</tr>
+<tr>
+<td>原流程回归</td>
+<td><code>phase-one.cjs</code> 重新通过多图、降价、已读回执、离线补读、预约与改约、线下确认收货。<code>smoke.py</code> 在 H2 和 MySQL 都通过 8 人抢 1 件、重复提交、取消回补等检查</td>
+</tr>
+<tr>
+<td>MySQL 8</td>
+<td>独立临时库实测互评、支付、退款、仲裁、商品审核。50 元可用余额同时支付两笔 29.90 元订单，一个请求成功、一个冲突。成功订单再并发重试 5 次，余额仍为 20.10 元。同时提前结算两次，卖家共收到 29.90 元</td>
+</tr>
+<tr>
+<td>权限与时序</td>
+<td>非参与人读凭证返回 404。管理员回避本人举报。卖家直接同意、管理员驳回、两名管理员同时相反裁决、售后与提前结算竞争、取消自动退款、定时结算重跑都有测试</td>
+</tr>
+<tr>
+<td>限制</td>
+<td>金额仅供模拟。桌面窄窗口不等同于实体手机。按测试时钟和修改隔离库截止时间验证到期逻辑，未持续等待七天。本轮未重跑 Redis 或 Docker 组合环境，也未做生产吞吐量测试</td>
+</tr>
+</tbody>
+</table>
+<h3>第二阶段接口</h3>
+<p>以下路径以 <code>/api</code> 开头，登录后调用。管理路径只向管理员开放。<code>id</code> 在付款、售后、互评中都表示订单编号，在审核举报时表示举报记录编号。</p>
+<table>
+<thead>
+<tr>
+<th>方法和路径</th>
+<th>参数与效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /reviews/{orderId}</code></td>
+<td><code>{&quot;stars&quot;:4,&quot;body&quot;:&quot;沟通及时&quot;}</code>。完成后双方各一次，正文 1–300 字</td>
+</tr>
+<tr>
+<td><code>GET /reputation/{id}</code></td>
+<td>此处 id 为用户编号。返回昵称、信用分、平均星数、收到的评价分页</td>
+</tr>
+<tr>
+<td><code>GET /wallet</code></td>
+<td>可用余额、卖家待结算金额和当前人的流水分页</td>
+</tr>
+<tr>
+<td><code>POST /wallet/top-ups</code></td>
+<td><code>{&quot;amount&quot;:300,&quot;requestId&quot;:&quot;demo-topup-001&quot;}</code>。单次 0.01–10000 模拟元，最多两位小数。请求编号 8–64 位英文字母、数字、下划线或连字符</td>
+</tr>
+<tr>
+<td><code>POST /wallet/payments/{id}</code></td>
+<td>仅待面交订单的买家支付，无需请求体</td>
+</tr>
+<tr>
+<td><code>POST /wallet/payments/{id}/release</code></td>
+<td>买家在保护状态下主动提前结算，结束售后权利</td>
+</tr>
+<tr>
+<td><code>POST /support/{id}</code></td>
+<td><code>multipart/form-data</code>，原因 <code>reason</code> 1–500 字，可选 <code>file</code> 一张不超过 3 MB 的 JPG/PNG。每单一次</td>
+</tr>
+<tr>
+<td><code>GET /support/{id}</code>、<code>GET /support/{id}/proof</code></td>
+<td>详情与凭证。后者返回图片字节，页面需要携带登录令牌</td>
+</tr>
+<tr>
+<td><code>PATCH /support/{id}</code></td>
+<td>卖家提交 <code>{&quot;approve&quot;:false,&quot;reason&quot;:&quot;需要核对配件&quot;}</code>，false 转仲裁，true 同意售后</td>
+</tr>
+<tr>
+<td><code>GET /admin/support</code>、<code>PATCH /admin/support/{id}</code></td>
+<td>查看待处理队列。裁决提交 <code>approve</code>、<code>reason</code>、<code>version</code>。version 使用刚取得的 updatedAt，有新回复后旧值会冲突</td>
+</tr>
+<tr>
+<td><code>POST /reports/{itemId}</code></td>
+<td><code>{&quot;version&quot;:0,&quot;reason&quot;:&quot;描述与商品不符&quot;}</code>。version 从最新商品详情获取</td>
+</tr>
+<tr>
+<td><code>GET /reports</code></td>
+<td>本人举报进度与处理结果</td>
+</tr>
+<tr>
+<td><code>GET /admin/reports</code></td>
+<td>待审核列表。<code>resolved=true</code> 查看已处理记录</td>
+</tr>
+<tr>
+<td><code>PATCH /admin/reports/{id}</code></td>
+<td><code>{&quot;action&quot;:&quot;BLOCK&quot;,&quot;reason&quot;:&quot;核实描述不符&quot;}</code>。另支持 DISMISS 驳回、SUSPEND 封禁商品并停用普通卖家</td>
+</tr>
+</tbody>
+</table>
+<p>订单列表的 <code>info</code> 包含 <code>payment</code>、<code>releaseAt</code>、<code>serviceState</code> 和 <code>reviewed</code>。订单仍保留原来的五种状态。HTTP 409 常见于余额不足、重复评价、版本过旧或订单已经处理。处理冲突前先刷新订单、流水或最新凭证。</p>
+<p><strong>复现入口</strong>　<code>.\mvnw.cmd &quot;-Dtest=PhaseTwoIntegrationTest&quot; test</code> 运行第二阶段测试。<code>scripts/phase-two.cjs</code> 自动操作三个浏览器身份。执行方式见 <code>docs/运行与部署.md</code>。测试会写数据，必须使用独立演示库。</p>
 </article><article id="part6"><h1>06 工程化迭代记录</h1>
 <h2>首版已交付</h2>
 <p>版本 1.0.0，包含七个业务模块、预编译包、运行说明、前端、后端、数据库脚本、测试、Docker 部署文件和四份学习材料。基线的测试与已知限制见第 05 章。后续记录以这里最新的轮次为准。</p>
@@ -7050,11 +7296,46 @@ examples = {
 </tr>
 <tr>
 <td>10 多图管理</td>
-<td><code>PhotoController.resize</code>、<code>ItemMapper.attachImages</code>、<code>CatalogService.validateImages</code>、<code>Editor.vue</code>、<code>Carousel.vue</code></td>
+<td><code>ImageCodec.resize</code>、<code>ItemMapper.attachImages</code>、<code>CatalogService.validateImages</code>、<code>Editor.vue</code>、<code>Carousel.vue</code></td>
 <td>图片归属、透明通道、旧表单兼容和批量读图。如何清理没有关联的上传记录？见 185 题和第 47 节</td>
 </tr>
 </tbody>
 </table>
 <p><strong>增量代码</strong>　<code>docs/phase-one.patch</code> 以 <code>6332394</code> 为基线，包含源码、建表脚本、网页、自动化测试及浏览器验收脚本。已在新版中合入，无需重复应用。查看补丁统计可执行 <code>git apply --stat docs/phase-one.patch</code>。本阶段在 <code>schema.sql</code> 增加五张表，不改已有表结构。</p>
 <p><strong>验证与边界</strong>　第 05 章记录 H2、MySQL 8、Java 17、浏览器与并发验收。第 01 章增补双窗口教程，第 02 章新增第 44–47 节，第 03 章增加 16 道问答，第 04 章更新两版口述稿和演示动作。本次只交付第一阶段，未增加在线支付和售后流程。</p>
+<h2>第二阶段已完成 · 评价信用、模拟支付、售后纠纷与举报审核</h2>
+<p><strong>目标</strong>　允许校园交易完成后互评，模拟付款、退款和结算，分别处理订单争议与商品违规。延续第一阶段线下付款和已有订单。七天保护期、全额退款、每人每单一次评价、信用分起点均为本项目演示规则。</p>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>代码位置</th>
+<th>新增考点与追问</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>04 评价与信用</td>
+<td><code>order/ReviewService.java</code>、<code>mapper/ReviewMapper.java</code>、<code>Reputation.vue</code></td>
+<td>联合唯一约束和星级聚合。如何减少刷分？没有评价怎样显示？</td>
+</tr>
+<tr>
+<td>07 模拟钱包</td>
+<td><code>wallet/WalletService.java</code>、<code>SettlementJob.java</code>、<code>mapper/WalletMapper.java</code>、<code>OrderService.java</code>、<code>OrderTools.vue</code>、<code>WalletPanel.vue</code></td>
+<td>订单锁和钱包锁的分工。余额不足怎样回滚？定时任务重复运行怎么办？</td>
+</tr>
+<tr>
+<td>08 售后与争议</td>
+<td><code>support/SupportService.java</code>、<code>SupportMapper.java</code>、<code>common/ImageCodec.java</code>、<code>SupportDialog.vue</code>、<code>SupportQueue.vue</code></td>
+<td>凭证访问控制、旧页面冲突和冻结。为什么售后通过不自动恢复库存？</td>
+</tr>
+<tr>
+<td>11 举报审核</td>
+<td><code>support/ReportService.java</code>、<code>ReportMapper.java</code>、<code>Market.vue</code>、<code>Reports.vue</code></td>
+<td>举报快照、权限回避、撤销旧登录。卖家事后改描述怎么办？</td>
+</tr>
+</tbody>
+</table>
+<p><strong>增量代码</strong>　<code>docs/phase-two.patch</code> 以第一阶段提交 <code>ea75a6b</code> 为基线，含 36 个源码、测试与脚本文件的改动。当前版本已合入，不要重复应用。新增七张表，原表保持原结构。商品照片与售后凭证的处理逻辑提取到 <code>ImageCodec</code>，新旧模块复用相同格式校验。</p>
+<p><strong>配套材料</strong>　第 01 章有耳机退款演示，第 02 章第 48–51 节拆解知识点，第 03 章新增第 187–202 题，第 04 章更新 1 分钟和 3 分钟口述，第 05 章保存 222 项测试与两阶段浏览器回归结果。下一阶段的推荐、看板和秒杀没有纳入这次交付。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>

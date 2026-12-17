@@ -34,6 +34,7 @@ import Carousel from './Carousel.vue'
 import Modal from './Modal.vue'
 import Editor from './Editor.vue'
 import Pager from './Pager.vue'
+import Reputation from './Reputation.vue'
 
 const {
   mode,
@@ -47,6 +48,24 @@ const filters = reactive({ category: '', quality: '', min: '', max: '', sort: 'N
 const expanded = ref(false)
 const page = ref<Page<Item>>({ rows: [], total: 0, page: 1, size: 8 })
 const detail = ref<Item>()
+const extra = ref('')
+const reason = ref('')
+const reporting = ref(false)
+async function report() {
+  if (!detail.value || reporting.value) return
+  reporting.value = true
+  try {
+    await api('/reports/' + detail.value.id, 'POST', {
+      version: detail.value.version,
+      reason: reason.value,
+    })
+    extra.value = ''
+    detail.value = undefined
+    toast('举报已提交，进度可在「我的举报」查看')
+  } finally {
+    reporting.value = false
+  }
+}
 const browsing = mode === 'market' || mode === 'favorites'
 const saved = ref(false)
 const saving = ref(false)
@@ -336,6 +355,20 @@ onMounted(() => load())
       </div>
       <p>{{ detail.description }}</p>
       <div class="muted row"><MapPin />{{ detail.location }} · 卖家 #{{ detail.sellerId }}</div>
+      <div v-if="browsing && user && user.id !== detail.sellerId" class="row between">
+        <button class="link" @click="extra = 'credit'">查看卖家信用</button>
+        <button
+          class="link red"
+          @click="
+            () => {
+              reason = ''
+              extra = 'report'
+            }
+          "
+        >
+          举报商品
+        </button>
+      </div>
       <div v-if="browsing && user?.id !== detail.sellerId" class="row">
         <button
           class="soft grow"
@@ -359,7 +392,7 @@ onMounted(() => load())
               @input="changeQuantity"
           /></label>
           <small>
-            校内面交，当面验货付款。
+            校内面交。卖家接单后可选模拟钱包支付，或保留线下付款。
             <template v-if="expireMinutes"
               >卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template
             >
@@ -379,5 +412,27 @@ onMounted(() => load())
         管理我的发布
       </button>
     </div>
+  </Modal>
+
+  <Modal
+    v-if="detail && extra"
+    :title="extra === 'credit' ? '卖家信用' : '举报商品'"
+    @close="extra = ''"
+  >
+    <Reputation v-if="extra === 'credit'" :id="detail.sellerId" />
+    <form v-else class="stack" @submit.prevent="report">
+      <strong>{{ detail.title }} · #{{ detail.id }}</strong>
+      <label
+        >举报原因<textarea
+          v-model.trim="reason"
+          required
+          maxlength="500"
+          rows="4"
+          placeholder="请说明虚假描述或其他具体问题，勿填写个人隐私"
+        ></textarea>
+      </label>
+      <small>管理员将审核当前商品的信息，卖家不会收到举报人身份。</small>
+      <button class="primary" :disabled="reporting">提交举报</button>
+    </form>
   </Modal>
 </template>

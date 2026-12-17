@@ -146,3 +146,95 @@ CREATE TABLE IF NOT EXISTS item_image (
   UNIQUE (item_id, image_id),
   FOREIGN KEY (item_id) REFERENCES item(id)
 );
+
+-- 第二阶段只增加表，历史订单没有支付记录时仍按线下面交处理。
+CREATE TABLE IF NOT EXISTS trade_review (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT NOT NULL,
+  author_id BIGINT NOT NULL,
+  target_id BIGINT NOT NULL,
+  stars INT NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  body VARCHAR(300) NOT NULL,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  FOREIGN KEY (author_id) REFERENCES account(id),
+  FOREIGN KEY (target_id) REFERENCES account(id),
+  UNIQUE (order_id, author_id),
+  INDEX idx_review_target (target_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS wallet (
+  user_id BIGINT PRIMARY KEY,
+  balance DECIMAL(18,2) NOT NULL DEFAULT 0 CHECK (balance >= 0),
+  FOREIGN KEY (user_id) REFERENCES account(id)
+);
+
+-- 流水只追加。正数代表入账，负数代表支出。
+CREATE TABLE IF NOT EXISTS wallet_entry (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  order_id BIGINT,
+  kind VARCHAR(16) NOT NULL,
+  reference_key VARCHAR(80) NOT NULL,
+  amount DECIMAL(18,2) NOT NULL,
+  balance_after DECIMAL(18,2) NOT NULL,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES wallet(user_id),
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  UNIQUE (user_id, kind, reference_key),
+  INDEX idx_wallet_recent (user_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS payment (
+  order_id BIGINT PRIMARY KEY,
+  state VARCHAR(16) NOT NULL,
+  paid_at BIGINT NOT NULL,
+  release_at BIGINT,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  INDEX idx_payment_due (state, release_at)
+);
+
+CREATE TABLE IF NOT EXISTS service_case (
+  order_id BIGINT PRIMARY KEY,
+  reason VARCHAR(500) NOT NULL,
+  has_proof BOOLEAN NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  seller_reply VARCHAR(500),
+  verdict VARCHAR(500),
+  reviewer_id BIGINT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  FOREIGN KEY (reviewer_id) REFERENCES account(id),
+  INDEX idx_case_queue (state, updated_at)
+);
+
+-- 售后凭证与公开的商品图片分开存放，列表不读取二进制数据。
+CREATE TABLE IF NOT EXISTS case_proof (
+  order_id BIGINT PRIMARY KEY,
+  media_type VARCHAR(16) NOT NULL,
+  content MEDIUMBLOB NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES service_case(order_id)
+);
+
+CREATE TABLE IF NOT EXISTS item_report (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  item_id BIGINT NOT NULL,
+  reporter_id BIGINT NOT NULL,
+  item_version INT NOT NULL,
+  title VARCHAR(64) NOT NULL,
+  description VARCHAR(600) NOT NULL,
+  cover VARCHAR(40) NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  verdict VARCHAR(500),
+  reviewer_id BIGINT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  FOREIGN KEY (reporter_id) REFERENCES account(id),
+  FOREIGN KEY (reviewer_id) REFERENCES account(id),
+  UNIQUE (reporter_id, item_id, item_version),
+  INDEX idx_report_queue (state, id),
+  INDEX idx_report_user (reporter_id, id)
+);

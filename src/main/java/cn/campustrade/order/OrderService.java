@@ -1,6 +1,7 @@
 package cn.campustrade.order;
 
 import cn.campustrade.catalog.MarketCache;
+import cn.campustrade.wallet.WalletService;
 import cn.campustrade.common.*;
 import cn.campustrade.config.OrderTiming;
 import cn.campustrade.mapper.*;
@@ -18,10 +19,12 @@ public class OrderService {
     private final ItemMapper items;
     private final NoticeMapper notices;
     private final MarketCache cache;
+    private final WalletService wallet;
     private final long ttl;
 
     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
-                        NoticeMapper notices, MarketCache cache, OrderTiming timing) {
+                        NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet) {
+        this.wallet = wallet;
         this.users = users;
         this.orders = orders;
         this.items = items;
@@ -79,7 +82,7 @@ public class OrderService {
 
     @Transactional
     public TradeOrder change(long id, long actor, boolean admin, OrderPolicy.Action action) {
-        var order = orders.selectById(id);
+        var order = orders.lock(id);
         if (order == null) throw Problem.missing();
         long now = System.currentTimeMillis();
         String target = OrderPolicy.next(order, action, actor, admin, now);
@@ -89,7 +92,7 @@ public class OrderService {
     /** 每张过期单独立提交，避免一批中某张被抢先处理影响其他订单。 */
     @Transactional
     public void expire(long id, long now) {
-        var order = orders.selectById(id);
+        var order = orders.lock(id);
         if (order != null && "PENDING".equals(order.status) && order.expiresAt <= now) {
             apply(order, "EXPIRED", now);
         }
@@ -114,6 +117,7 @@ public class OrderService {
             case "ACCEPTED" -> "卖家已接单，请在 " + order.location + " 面交";
             default -> throw new IllegalStateException("未知目标状态");
         };
+        if (!"ACCEPTED".equals(target)) wallet.onOrderClosed(order);
         announce(order, message);
         cache.evictOnCommit(order.itemId);
         return order;
