@@ -43,6 +43,17 @@ table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;borde
 </tbody>
 </table>
 <p>买家和卖家是<strong>相对某一笔订单的身份</strong>。账号 buyer 和 seller 只是为了练习，普通账号都可以扮演两种身份。学校和校区由用户填写，没有学校认证或自动同校隔离。</p>
+<h2>第三阶段 · 为什么同一副耳机有人只付 260 元？</h2>
+<p>建议另开一份全新演示库体验每个阶段，避免一件商品在上一次演示里已经卖完。</p>
+<ol>
+<li>用买家账号打开耳机，再打开「浏览足迹」。同一件耳机看十次，列表里仍只有一条，可以主动清空。未登录的访问不会记入个人足迹。清空不会删掉收藏或订单。</li>
+<li>打开「猜你喜欢」。耳机属于数码电子，系统会优先推荐同类的键盘、平板等商品。它给你浏览、收藏、买过的品类加分。新用户没有记录时，先看销量和上架顺序。这套规则可以直接解释给同学听。</li>
+<li>换卖家，从「我的发布」找到耳机，点「设置优惠」。选择单品优惠券，减免 8 元，门槛填 0，名额填 1，立即开始。发布后在有效期内按这个规则执行。</li>
+<li>买家从「领券秒杀」领券，在「我参与的」点「查看商品」。按钮应显示 260 元。<strong>领券只留折扣，下单才留商品。</strong> 如果下单后取消，库存还给商品，券还给原买家。券过期后即使归还也不能再用。</li>
+<li>卖家接单，买家确认收货。管理员到「运营看板」，点不同数字卡片切换七天趋势。这笔订单增加 260 元成交额。线下面交也计入，之后发生售后退款不会改写这里的成交额。钱包只使用模拟金额。</li>
+<li>再给自行车建一场限时秒杀。它不需要领券，只能一次买一件。活动有 1 个名额，即使卖家有 3 辆车，也只允许 1 辆享受这场优惠。取消后其他人可以在活动结束前再抢。</li>
+</ol>
+<p><strong>怎样知道三套程序能配合工作？</strong> Docker 把应用、MySQL 数据库、Redis 缓存分别放在独立环境里。GitHub Actions 是仓库里的自动执行工具，收到主分支更新后，会在一台临时电脑上照着验收脚本启动它们，模拟多人下单，再检查数据。运行结果可在<a href="https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml">自动验收记录</a>查看。临时电脑在验收后回收。</p>
 <h2>第二阶段 · 耳机有问题，268 元去哪了？</h2>
 <p><strong>先准备三个身份。</strong> 用普通窗口登录买家，再用独立的隐私窗口登录卖家，用另一个浏览器登录管理员。也可以在同一窗口点头像切换演示身份。请用全新的演示库，下面按商品初始价格走一遍。</p>
 <ol>
@@ -3630,8 +3641,109 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <p><code>ReportService.submit</code> 核验商品版本，把标题、描述和封面复制到 <code>item_report</code>。后续编辑不会改掉证据。唯一键由举报人、商品和当时版本组成，能防止同一人对同一版本重复提交。库存变化也会增加版本，所以它不能取代频率限制。</p>
 <p><code>DISMISS</code> 只记录驳回意见。<code>BLOCK</code> 调用商品封禁逻辑并在提交后清理缓存。<code>SUSPEND</code> 还会停用普通卖家、增加令牌版本号，重新启用后旧令牌仍然失效。管理员不能审核与本人有关的举报。实际部署需要有其他管理员可接手。停用操作只封禁本次举报的商品，其他商品仍按各自状态展示。</p>
 <p><strong>页面与验证。</strong> <code>v-model.number</code> 获取数值输入，<code>computed</code> 根据身份和状态显示操作，<code>FormData</code> 把说明和图片一起提交。<code>MockMvc</code> 模拟接口请求，<code>MockMultipartFile</code> 模拟图片，<code>CyclicBarrier</code> 让两个测试请求同时出发。浏览器脚本再用三个独立登录会话检查可见金额、审核按钮与处理结果。</p>
+<h2>52. 第三阶段 · 浏览足迹和推荐排序</h2>
+<p><strong>入口</strong>　<code>catalog/DiscoveryController.java</code> 接收请求，<code>mapper/DiscoveryMapper.java</code> 查询数据，<code>web/src/Market.vue</code> 负责市集频道切换。按登录令牌找用户，客户端只传商品编号。浏览商品详情的公开 GET 请求保留原有缓存，登录后的网页单独发 PUT 更新个人足迹，避免把不同用户的记录写进同一份商品缓存。</p>
+<table>
+<thead>
+<tr>
+<th>语法或概念</th>
+<th>放在项目里怎样理解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PRIMARY KEY (user_id,item_id)</code></td>
+<td>联合主键是两个值一起确定一条记录。甲和乙可以各看一次耳机，甲反复看也只有一条记录</td>
+</tr>
+<tr>
+<td><code>ON DUPLICATE KEY UPDATE</code></td>
+<td>已经存在就更新最近访问时间，不存在才新增。这里让数据库处理同一时刻到达的两个写请求</td>
+</tr>
+<tr>
+<td><code>ORDER BY visited_at DESC, item_id DESC</code>、<code>LIMIT 40</code></td>
+<td>从新到旧展示 40 件，时间相同用编号稳定排序。展示上限不等于永久只存 40 条，清空会删掉本人全部记录</td>
+</tr>
+<tr>
+<td><code>Duration.ofDays(30).toMillis()</code></td>
+<td>30 天换成毫秒，与服务器当前时间相减得到界线。只对推荐用的浏览行为设这个窗口</td>
+</tr>
+<tr>
+<td><code>UNION ALL</code></td>
+<td>把浏览、收藏和完成订单三组记录接在一起，保留同一品类的多次信号</td>
+</tr>
+<tr>
+<td><code>JOIN</code>、<code>GROUP BY</code>、<code>SUM</code></td>
+<td>用商品编号找到品类，再分组求和。浏览过耳机加 1，收藏耳机加 3，买过平板加 5，数码品类累计 9 分</td>
+</tr>
+<tr>
+<td><code>LEFT JOIN</code>、<code>COALESCE</code>、<code>CASE WHEN</code></td>
+<td>左连接保留没得分的商品。空分按 0 处理，同分时先放没看过的，再按销量和编号排序。没有个人数据也能看到热门新品，这叫冷启动</td>
+</tr>
+<tr>
+<td><code>DELETE /api/me/history</code></td>
+<td>服务端使用当前用户编号过滤。清空后收藏和成交仍会影响推荐。今后宜加保留期限、关闭记录选项和定期清理</td>
+</tr>
+</tbody>
+</table>
+<p>这是一套可解释的排序规则。1、3、5 是演示权重。要评估实际效果，可以比较推荐列表和热门列表的点击率及成交率，还要看商品类型是否过于单一。</p>
+<h2>53. 第三阶段 · 七天运营看板</h2>
+<p><code>admin/InsightsController.java</code> 的权限由 <code>SecurityConfig</code> 对 <code>/api/admin/**</code> 统一限制。普通用户直接请求会得到 403。返回每天的汇总和分类数量，隐藏买家姓名、订单号和个人余额。</p>
+<ul>
+<li><strong>业务日期</strong>。<code>ZoneId.of(&quot;Asia/Shanghai&quot;)</code> 选择北京时间，<code>LocalDate.now(zone).minusDays(6)</code> 算出七日窗口的第一天。<code>atStartOfDay</code>、<code>toInstant</code> 和 <code>toEpochMilli</code> 把当地零点转成数据库使用的毫秒。包含首日零点，排除明天零点，连续统计不会重复算边界。</li>
+<li><strong>分组与精度</strong>。<code>InsightsMapper</code> 先用时间范围筛选。用毫秒差除以 86400000 再用 <code>FLOOR</code> 向下取整，得到 0 至 6 的日期编号。分子保留足够小数位，防止 MySQL 的除法精度把接近午夜的时间舍入到下一天。该写法用于当前北京时区。</li>
+<li><strong>补零</strong>。<code>long[7]</code> 默认 0，<code>Sales[7]</code> 默认空引用，按下标填入查询结果。没成交时用 <code>BigDecimal.ZERO</code>。即使数据库只有一天的数据，也会画出七行。</li>
+<li><strong>指标口径</strong>。<code>COUNT(*)</code> 统计完成笔数，<code>SUM(total)</code> 加折后金额，按进入 COMPLETED 的时间统计。当前售后由另一张表记录。新增用户按普通账号创建时间统计。分类按当下卖家可用、商品在售且有货的款数统计，一款有十件库存也只算一款。</li>
+<li><strong>图表</strong>。<code>Record&lt;Metric, number&gt;</code> 约束每个指标都带数字。<code>computed</code> 根据当前指标重新求最大值，<code>reduce</code> 算合计，<code>Math.max(1, ...)</code> 避免除以 0。条形宽度是当天数值与最大值的比例。分类条按总款数计算占比。数字也直接显示，键盘可切换指标。</li>
+<li><strong>规模边界</strong>。当前做实时分组，适合演示数据。数据量增大后先用 <code>EXPLAIN</code> 查看查询计划，评估时间索引与写入成本，再考虑按日预汇总并补算迟到数据。</li>
+</ul>
+<h2>54. 第三阶段 · 优惠券、限时秒杀和事务</h2>
+<table>
+<thead>
+<tr>
+<th>数据表</th>
+<th>每一行说明什么</th>
+<th>约束或索引的用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>promotion</code></td>
+<td>某件商品一次活动的类型、减免额、门槛、开始与结束、总量与余量</td>
+<td>按商品与结束时间查活动。表级 <code>CHECK</code> 约束剩余量在 0 和总量之间</td>
+</tr>
+<tr>
+<td><code>promotion_holder</code></td>
+<td>这个买家持有本活动的资格。券未使用时 <code>order_id</code> 为空，使用后绑定订单</td>
+<td>活动和买家联合主键限制同一人同场一次。唯一订单编号也限制一次只能占一份资格</td>
+</tr>
+<tr>
+<td><code>order_promotion</code></td>
+<td>这个订单当时选了哪个活动，取消后也保留关联</td>
+<td>订单编号为主键，重试时核对原购买意图。活动发布后规则不可改，订单另存原单价与折后总额</td>
+</tr>
+</tbody>
+</table>
+<p><strong>下单时按顺序读代码</strong></p>
+<ol>
+<li><code>PromotionService.Create</code> 用 <code>record</code> 描述输入。<code>@Valid</code> 触发校验，<code>@Positive</code> 要求正数，<code>@PositiveOrZero</code> 允许 0，<code>@Digits</code> 限定小数位。卖家身份从账号取，校验商品归属。<code>COUPON</code> 为券，<code>FLASH</code> 为秒杀。每件同时最多安排五场，有效期截止到未来 30 天以内。</li>
+<li><code>OrderService.Checkout</code> 增加可空的 <code>Long promotionId</code>。没选优惠时保持原流程。构造器重载让原来的四参数 Java 调用仍可用。<code>Objects.equals</code> 能安全比较两个可能为空的编号。请求号相同、所选活动不同，返回 409 冲突。</li>
+<li>买家锁把同一个账号的请求排队。商品行锁保证读取和预留的是同一份库存。<code>UPDATE ... WHERE stock &gt;= quantity</code> 只有受影响行数为 1 才代表扣到了库存。活动锁放在商品锁之后，秒杀还要满足活动时间、剩余名额和每人一件。</li>
+<li><code>BigDecimal.multiply</code> 计算原总价，<code>compareTo</code> 按数值比较门槛，<code>subtract</code> 一次扣减。两件 29.90 元的商品用满 40 减 5 的券，实际为 54.80 元。浏览器只提交原价校验值和活动编号，直接传减免额会被拒绝。</li>
+<li><code>@Transactional</code> 把操作放入同一事务。<code>Propagation.MANDATORY</code> 要求调用优惠扣减、绑定和恢复时已有事务。先算减免，插入订单得到编号，再用 <code>WHERE order_id IS NULL</code> 核销券。没领券、券已使用或库存不足都会触发回滚，已经写入的变化也被撤销。</li>
+<li>取消和超时走 <code>OrderService.apply</code>。先完成合法状态转换，再归还库存。券只解绑原买家订单，不向公众增发。秒杀删除该次资格并加回名额。已完成后的售后不走取消流程。<code>SupportMapper.facts</code> 在已有列表查询中关联活动，避免逐单再查优惠。</li>
+<li><code>OfferEditor.vue</code> 用 <code>v-model.number</code> 接收数字，<code>Offers.vue</code> 用 <code>setInterval</code> 更新倒计时，<code>onUnmounted</code> 清掉计时器。<code>Market.vue</code> 用分计算预览，改数量或活动就用 <code>crypto.randomUUID()</code> 换请求号。网络超时重试同一意图时保留原号。倒计时用于提示，活动是否有效由服务端最终判断。</li>
+</ol>
+<p><strong>踩坑实录</strong>　跨列比较剩余名额与总名额时，最初将规则直接写到剩余名额那一列。H2 测试通过，MySQL 8 建表报 <code>Column check constraint ... references other column</code>。把规则单独放到表内的约束项，再在全新 MySQL 库建表和下单，才完成兼容性验证。</p>
+<h2>55. 第三阶段 · 本地与 GitHub 共用 Docker 验收</h2>
+<ul>
+<li>Docker 镜像相当于封装好的程序模板，容器是启动后的实例。<code>compose.yaml</code> 让应用、MySQL 8、Redis 7 通过服务名通信。健康检查确认各自能提供服务，<code>up --wait</code> 等待健康状态。</li>
+<li><code>.github/workflows/compose.yml</code> 在主分支推送时触发，也支持手动触发。<code>contents: read</code> 只给验收任务读取仓库内容的权限，检出源码后不保留 Git 凭证。CI 是持续集成，即自动把新修改放进完整环境检查。</li>
+<li><code>verify-compose.py</code> 用 <code>secrets.token_hex</code> 生成临时密码，<code>socket.bind</code> 选择本机端口，用 <code>-p</code> 随机项目名隔离容器、网络与卷，显式使用空环境文件。<code>subprocess.run(check=True)</code> 遇到失败退出码会报错，<code>finally</code> 清理本次测试资源。</li>
+<li><code>smoke.py</code> 的 <code>if __name__ == &quot;__main__&quot;</code> 让第三阶段脚本可以复用请求、注册和并发函数，导入时不会顺带跑旧用例。<code>ThreadPoolExecutor</code> 生成多名买家，<code>Barrier</code> 让他们到齐后一起提交。检查订单数量、余量与取消恢复比只看 HTTP 成功更可靠。</li>
+<li>Redis 返回 <code>PONG</code> 说明连接可用，热门缓存键的 <code>TTL</code> 大于 0 说明该键实际存在并设置了过期时间。最后重启应用，对照 MySQL 中订单数量并再读商品。此项测试未模拟丢盘或数据库灾备恢复。</li>
+</ul>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
-<p>共 202 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
+<p>共 220 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
 <details><summary>01　请简单介绍项目。</summary><p>我做的是 CampusTrade，面向同校同学的二手物品交易平台。卖家发布，买家预订，卖家接单，双方当面交接后由买家确认。我最想讲的是只有一件商品时，系统怎样应对两个人同时买、同一个人重复点和双方同时取消。</p>
 </details><details><summary>02　它解决了什么具体问题？</summary><p>群里说一句“我要了”没有统一记录。我的系统会保存谁预订、按什么价格、什么时候失效。比如卖家在我下单后改价，我仍然按下单时的价格看历史订单。</p>
@@ -3874,26 +3986,48 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>200　售后和举报能不能共用一个审核表？</summary><p>它们都有原因和审核结果，不过对象和后果不同。售后绑定订单，可能涉及退款，只有订单买家能发起。举报针对商品内容，其他登录用户也能提交。举报结论影响商品和账号，不应直接改动交易资金。</p>
 </details><details><summary>201　追问，卖家在举报后改掉商品描述怎么办？</summary><p>提交时保存商品当时的版本、标题、描述和封面。管理员能看到提交举报那一刻的内容。封禁时还会清理商品缓存。对严重违规的普通卖家，可以同时停用账号并增加令牌版本，重新启用后也要重新登录。</p>
 </details><details><summary>202　如果要把模拟钱包接到真实支付渠道，你还缺什么？</summary><p>现在所有金额都在同一个数据库里，事务可以一起提交。外部支付平台的扣款不受我这里的事务控制。后续需要独立的渠道订单号、验签、重复通知处理、主动查单、对账和异常补偿，还需要完整的安全与合规评审。当前项目只演示流程，没有接入真实资金。</p>
+</details><h2>第三阶段 · 推荐、运营看板、优惠和容器验收</h2>
+<details><summary>203　能用半分钟讲清第三阶段吗？</summary><p>我把一次校园交易从发现商品连到了成交统计。买家可以看足迹和个性化推荐，卖家给商品发券或安排秒杀，管理员能看到七天的交易变化。我主要解决了两个问题，谁有资格获得优惠，以及活动订单和普通订单同时进来时怎么保护同一份库存。</p>
+</details><details><summary>204　为什么推荐先用规则？</summary><p>校园演示库很小，也没有可靠的点击训练数据。用规则就能解释为什么给看过耳机的人推荐键盘，也容易验证和修改。我先按品类统计浏览、收藏和完成订单的分值，等有可靠数据后再比较不同方案带来的实际成交。</p>
+</details><details><summary>205　追问，刷十次耳机详情会把推荐刷满吗？</summary><p>同一买家、同一商品在足迹表中只有一条记录。重复打开只更新时间。近 30 天看过它给该分类加 1，收藏再加 3，完成一笔该品类订单加 5。浏览不同商品仍可能集中到一个分类，将来可以给每类设上限。</p>
+</details><details><summary>206　新用户没有历史，或者用户清空了足迹，怎么办？</summary><p>没有偏好时所有品类分数都等于零，就按销量和上架顺序展示。清空足迹只删除浏览记录，收藏和已完成订单仍然有效。推荐结果会排除自己发布的、无库存、已下架和卖家停用的商品。</p>
+</details><details><summary>207　追问，别人能通过换用户编号看到我的浏览记录吗？</summary><p>接口没有让调用者传用户编号。服务端从登录身份中取得账号，再按这个账号查或删。我用两个测试账号验证过，甲看了商品，乙的足迹仍为空。公开商品详情和个人足迹分别请求，避免把个人信息放进共享缓存。</p>
+</details><details><summary>208　看板上的成交金额怎么计算？</summary><p>我按北京时间确认收货的日期，累加已完成订单的折后总价。268 元耳机减 8 元就记 260 元，待接单和取消都不计。线下面交也算，售后退款不会冲减这项指标。要看实际收支，需要另算收款、退款和结算流水。</p>
+</details><details><summary>209　追问，周二没成交，怎么让图表仍有七天？</summary><p>数据库只会返回有数据的分组。我先算好七个日期的位置，然后按日期编号把结果放回去，没有数据的填零。算柱长时还要处理整周都是零的情况，避免除以零。</p>
+</details><details><summary>210　卖家可以给别人商品设置低价吗？买家能自己传折扣吗？</summary><p>服务端验证当前账号是商品所有者，才允许发布活动。下单时客户端只选活动编号，金额由服务端按规则重算。活动必须属于这件商品。我写了把甲商品券拿给乙商品用、在请求里多塞一个折扣字段的测试，两种都被拒绝，库存不变。</p>
+</details><details><summary>211　为什么要区分商品库存、活动名额和领取记录？</summary><p>库存说的是还有多少实物，名额说的是还允许几个人享受优惠，领取记录说明资格给了谁。卖家可以有三辆自行车，只给一辆打折。抢到优惠不能绕过实物库存检查，领到券也没有预订商品。</p>
+</details><details><summary>212　八个人同时领取最后一张券，谁能拿到？</summary><p>数据库在活动剩余量大于零且时间有效时才减一。我看更新影响的行数，只有更新成功才登记领取人。领取记录还有活动和买家的联合主键。同一个人网络重试时返回已有结果，不再占第二份。</p>
+</details><details><summary>213　普通购买和秒杀会不会各卖掉一次最后一件？</summary><p>两种请求都进入同一个下单事务，锁定同一行商品并按库存条件扣减。秒杀还会判断名额、活动时间和限购。如果后面资格检查没通过，之前的数据库写入会一起回滚。现在也有一个普通请求和一个秒杀请求同时抢最后一件的测试。</p>
+</details><details><summary>214　追问，两个请求都用了同一张券会怎样？</summary><p>用券时只更新属于当前买家且订单编号仍为空的那条领取记录。第一个请求绑定成功后，另一个请求更新不到记录就会回滚。若两个请求其实是同一次提交，先按账号和请求号找到原订单，直接返回原结果。</p>
+</details><details><summary>215　取消订单后为什么还留一张订单活动关联表？</summary><p>取消会让券重新可用，秒杀资格甚至会删除。如果只依赖当前资格，之后重放原请求时就无法确认当时买的是原价还是优惠价。订单与活动的关联保留历史，领取表负责当前资格，两边各回答一个问题。</p>
+</details><details><summary>216　追问，活动结束后才取消订单，会把过期券变成可用券吗？</summary><p>取消只解除订单占用，不改开始和结束时间。即使数据里还留着券，下一次使用仍然要通过有效期检查。普通取消和超时会归还库存与资格，确认收货之后的售后有单独的规则。</p>
+</details><details><summary>217　秒杀为什么先用 MySQL 行锁？流量再大怎么办？</summary><p>当前目标是验证库存、名额和订单能一起提交。我用数据库事务就可以重现问题。热门商品会形成排队点，吞吐上限还需要压测。后续先看锁等待和响应时间，再评估限流、排队或 Redis 预筛选。引入异步环节后还要解决资格过期、重复消费和对账。</p>
+</details><details><summary>218　你在哪个真实环境里踩过坑？</summary><p>写建表语句时，我把“剩余量小于等于总量”写成一列自己的检查。H2 通过了，MySQL 8 启动时提示这条列约束引用了另一列。我把比较移到表级约束，再用空 MySQL 库重新建表，验证领券和秒杀。这件事让我把真实数据库启动也加进验收。</p>
+</details><details><summary>219　仓库部署 &amp; 开源，怎么证明三容器真的配合工作？</summary><p>我把本地脚本放进 GitHub Actions，让临时 Linux 机器构建镜像，启动应用、MySQL 和 Redis。脚本通过网页使用的 HTTP 接口下单，再查数据表和缓存剩余时间，重启应用后重复核对。面试时我会打开对应提交的运行记录，说明配置检查和完整联调的区别。</p>
+</details><details><summary>220　追问，验收会用开发者密码或覆盖演示数据吗？仓库公开意味着已经上线吗？</summary><p>验收脚本每次生成随机密码、项目名和独立数据卷，使用空环境文件，最后只清理本次测试项目。工作流只读取代码。源码公开、自动验收和长期运营服务是三个不同的环节。现在提供源码与复现方法，真实支付和长期公网服务都没有启用。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
-<h2>1 分钟 · 第二阶段快速介绍</h2>
-<p>CampusTrade 是一个用 Java 17 和 Spring Boot 开发的校园二手交易平台。买家可以看多张实拍图、收藏等降价、私聊卖家，再下单约时间面交。交易后双方能互评，遇到问题可以上传凭证、申请售后。</p>
-<p>我重点处理了库存和模拟支付的并发问题。最后一件商品靠数据库条件更新防止超卖。同一订单重复支付通过订单锁和唯一键防重，不同订单同时付款还要检查钱包余额。用 MySQL 测试时，五十元余额同时付两笔二十九元九角的订单，只有一笔成功。</p>
-<p>项目还支持管理员仲裁和举报审核。代码、测试和本地启动说明已经放在 GitHub，钱包只用模拟金额。</p>
-<h2>3 分钟 · 第二阶段深入介绍</h2>
-<p><strong>场景与选型，约 35 秒</strong></p>
-<p>我做的 CampusTrade 是一个校园二手交易平台。比如我想买一副耳机，先看耳罩的特写，收藏后等降价，再问卖家能不能试戴。商量好后，我下单预留库存，卖家接单，我们再约面交时间。后端用 Java 17 和 Spring Boot，MyBatis-Plus 操作 MySQL，Redis 缓存商品详情和热门榜。私信先保存，等事务提交后再通过 WebSocket 提示对方刷新。</p>
-<p><strong>为什么把三个状态分开，约 35 秒</strong></p>
-<p>我把订单、支付、售后分开记录。订单回答的是东西有没有交到买家手上。支付回答的是模拟款项在哪。售后回答的是有争议时由谁处理。比如我模拟充值三百元，支付二百六十八元买耳机，余额还剩三十二元。验货确认后，订单已经完成，卖家在钱包里看到的是待结算收入。系统保留七天的售后时间，买家也可以提前结束保护。</p>
-<p><strong>并发与重试，约 45 秒</strong></p>
-<p>有两类竞争需要区分。同一个订单，用户点了两次付款，我先锁住订单查支付记录，已经处理就不再扣款。两笔不同订单同时付款，锁的是不同订单，这时候还得锁同一个钱包，并且更新时要求扣完余额不能小于零。我在本地 MySQL 上用五十元同时付两笔二十九元九角的订单，只有一个成功，最后剩二十元一角。对成功的订单再并发重试五次，余额没有再变。每次余额变动和流水都在一个事务里保存。</p>
-<p><strong>异常分支，约 40 秒</strong></p>
-<p>假如耳机一边没声音，买家可以附上图片申请售后。凭证单独保存，只让订单双方和管理员查看。申请后先暂停结算，卖家可以同意退款，也能说明异议请求仲裁。管理员裁决时要核对当前状态和版本，防止两个人给同一笔申请做相反决定。退款通过后，买家余额回到三百元，商品不会自动重新上架。原本选择线下付款的单子，只记录处理意见。</p>
-<p><strong>验证和边界，约 25 秒</strong></p>
-<p>我用三个独立浏览器会话跑过交易、互评、争议退款和举报封禁。项目在 GitHub 有源码和复现脚本。当前信用分是简单的星级加减规则，钱包也只模拟资金流转。真实支付还需要外部通知验签、对账和补偿机制。</p>
+<h2>1 分钟 · 第三阶段快速介绍</h2>
+<p>我做的 CampusTrade 是一个校园二手交易平台，使用 Java 17、Spring Boot、MySQL、Redis 和 Vue。学生能发布商品、私聊、约面交，也可以领券或参加限时秒杀。</p>
+<p>我重点做了库存和优惠的一致性。比如自行车有三辆，秒杀名额只有一个，普通买家和秒杀买家都得扣同一份实物库存。秒杀还要扣活动名额。我把这些操作和创建订单放在同一笔数据库事务里，失败一起回滚，重复提交返回原订单。</p>
+<p>另外我用浏览、收藏和成交记录做分类推荐，后台展示七天折后成交额。我用八个买家竞争一个名额，也把三容器验收放进了 GitHub Actions。钱包只用于模拟交易。</p>
+<h2>3 分钟 · 第三阶段深入介绍</h2>
+<p>我的项目叫 CampusTrade，模拟的是同学之间的校园二手交易。卖家发布耳机和照片，买家收藏、私聊，约好面交地点再下单。接单后可以线下付款，也可以用模拟钱包。交易完成后双方能评价，发生争议可以提交凭证，请管理员处理。</p>
+<p>后端使用 Java 17 和 Spring Boot。Spring Security 校验登录身份和角色。具体到某一件商品，还需要在业务层检查发布人。MySQL 保存商品、订单、优惠资格和流水。Redis 缓存热门商品和详情，真正下单时以数据库为准。网页用 Vue 和 TypeScript 开发。</p>
+<p>这次我主要解决了优惠和库存怎样配合。举个例子，卖家有三辆车，但只有一个优惠名额。两个同学同时参加秒杀，还有人原价购买。原价和秒杀必须共用库存，秒杀还得检查名额、时间和每人限购。我让请求按固定顺序锁住买家、商品和活动，用带条件的更新扣减。只要有一步失败，前面改过的数据就回滚。</p>
+<p>优惠券和秒杀的区别是，领券时就登记领取人，使用时再把这张券绑定到订单，领券本身不占实物。订单取消后，券会还给原买家，秒杀名额则重新开放。为了处理网络重试，我保留了订单和活动的历史关联。同一买家用同一请求号再次提交，会检查商品、原价、数量和优惠是否相同，避免重复预订或悄悄换券。</p>
+<p>另外我给浏览、收藏和完成订单设置了不同权重，按品类排序。新用户可以先看热门商品。管理看板按北京时间展示七天趋势，耳机原价 268 元，减 8 元，确认收货后统计 260 元。这个指标包含线下面交，后续退款需要结合售后和钱包流水分析。</p>
+<p>验证时我遇到过 H2 通过而 MySQL 建表失败的问题。一个比较两列的规则要写成表级检查。我修完后重新用空库建表，并让八个账号竞争一个活动名额，验证只有一个成功，取消后还能再抢。GitHub Actions 也会启动应用、MySQL、Redis 三个容器做验收。这些测试能说明特定场景下数据一致，实际容量还需要压测。</p>
 <h2>仓库部署 &amp; 开源 · 面试官追问时接着讲</h2>
 <p>我把源码、测试和构建方法一起放到公开仓库里。推送后用远端提交编号核对版本。别人可以在自己的电脑上复现交易，公开仓库本身不会运行这套后端。现在没有给整个项目加开源许可证，所以我在简历里写“源码公开，可本地复现”。</p>
 <p>演示时打开 <a href="https://github.com/wjh-000/CampusTrade">仓库首页</a>，先用订单流程图解释交易，再从项目亮点里的链接跳到库存条件更新和状态判断。需要说明如何运行时，展示启动命令和就绪检查即可。</p>
+<p>还可以打开 GitHub Actions 的 Docker integration，确认当前提交编号与运行记录一致。CI 会用临时数据执行下单、领券、秒杀、缓存检查和应用重启，结束后释放资源。</p>
+<h2>第三阶段现场演示</h2>
+<ol>
+<li>买家浏览耳机，打开足迹和猜你喜欢，说明私有数据如何影响品类排序。</li>
+<li>卖家设置减 8 元单品券，买家领取，展示 260 元下单、收货和看板。切换「成交订单」「新增用户」卡片。</li>
+<li>打开 <code>PhaseThreeIntegrationTest.regularAndFlashShareLastItem</code>，讲解最后一件共享库存。再打开 <code>growth-smoke.py</code>，说明验证一个秒杀名额时为什么故意留多件商品。</li>
+</ol>
 <h2>第二阶段现场演示</h2>
 <p>买家模拟充值 300 元，买耳机支付 268 元。切卖家看待结算收入，切买家看可用余额，再各自写一条评价。买家申请售后，卖家说明异议，管理员同意退款。回到买家钱包，指出充值、扣款、退款三条流水。最后从商品页举报另一件商品，说明它与订单售后的权限区别。</p>
 <h2>基础流程的 4 个动作</h2>
@@ -3910,11 +4044,90 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <li>基于 MySQL 条件更新、买家与请求号联合唯一键、事务和状态校验处理并发预订与重复取消，使用 Redis 缓存详情和热门列表。</li>
 <li>用 WebSocket 发送私信刷新提示，基于参与人校验、唯一请求号和分页游标实现可补读的商品私信。使用订单行锁和预约版本校验避免旧页面误确认。</li>
 <li>使用订单行锁、钱包余额条件更新和唯一流水键处理模拟支付重试。实现七天保护期、定时结算、售后冻结及争议审核，区分公开图片和私有凭证。</li>
+<li>实现按个人行为加权的商品推荐、七天运营看板、单品券与限时秒杀。使用条件更新与事务保护共享库存和活动名额，借助 GitHub Actions 自动验收应用、MySQL 和 Redis 三容器。</li>
 <li>在独立测试库复现多买家争抢单件库存、相同请求重试和双方并发取消。若本人已复测，可写入实际观察到的结果和环境。</li>
 </ul>
 <p>不用把技术栈全部背出来。面试官追问时，选一个你能打开源码、讲清失败路径并现场修改的点展开。</p>
 </article><article id="part5"><h1>05 实测记录与接口速查</h1>
-<h2>交付基线 · 2026 年 12 月 17 日</h2>
+<h2>第三阶段 · 2026 年 12 月 17 日</h2>
+<table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>实测结果与复现位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建与后端</td>
+<td>Vue 类型检查、Vite 构建、Maven 打包通过。JUnit 5 共 232 项，0 失败、0 错误、0 跳过。<code>PhaseThreeIntegrationTest</code> 新增 10 项</td>
+</tr>
+<tr>
+<td>Java 17 演示库</td>
+<td>每次启动独立 H2，<code>phase-one.cjs</code>、<code>phase-two.cjs</code>、<code>phase-three.cjs</code> 分开运行，三阶段均通过。第三阶段使用 390 像素买家与管理员窗口、1150 像素卖家窗口。验收耳机折后 260 元成交、自行车 172 元秒杀、足迹清空、推荐排除售罄商品和看板切换</td>
+</tr>
+<tr>
+<td>OpenAPI</td>
+<td><code>/v3/api-docs</code> 输出 50 条路径、64 个操作，包含推荐、足迹、活动和统计。<code>/docs</code> 可以交互试用</td>
+</tr>
+<tr>
+<td>MySQL 8</td>
+<td>Java 17 连接新建临时库，使用本地缓存。旧版交易、模拟支付与售后回归通过。<code>growth-smoke.py</code> 检查重复浏览只保留一条、用户隔离、8 人抢 1 张券、重复领券和下单重试、折后 24.90 元计入看板。另有两件实物库存时，8 人抢 1 个秒杀名额只有 1 笔成功。取消后库存从 1 恢复为 2，可以重新参加</td>
+</tr>
+<tr>
+<td>Docker</td>
+<td>本机 <code>python scripts/verify-compose.py --config-only</code> 通过。Windows 更新 WSL 遇到 <code>0x80073D28</code>，需要管理员安装系统服务。本机未完成 Docker 启动。GitHub 临时 Linux 环境<a href="https://github.com/wjh-000/CampusTrade/actions/runs/50085657345">首次三容器验收已通过</a>，该次验证原有业务、真实 Redis 缓存和 MySQL 订单数。第三阶段把两组优惠竞争加入同一脚本，结果按提交号查看<a href="https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml">工作流记录</a></td>
+</tr>
+</tbody>
+</table>
+<h3>第三阶段接口速查</h3>
+<p>以下路径都带 <code>/api</code> 前缀且需要登录。<code>/admin/insights</code> 另要求 ADMIN 角色。</p>
+<table>
+<thead>
+<tr>
+<th>请求</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PUT /me/history/{itemId}</code></td>
+<td>记录本人最近一次浏览，不记录自己发布的商品</td>
+</tr>
+<tr>
+<td><code>GET /me/history</code>、<code>DELETE /me/history</code></td>
+<td>查看最近 40 件或清空本人全部足迹</td>
+</tr>
+<tr>
+<td><code>GET /me/recommendations</code></td>
+<td>返回最多 24 件推荐商品</td>
+</tr>
+<tr>
+<td><code>GET /admin/insights</code></td>
+<td><code>days</code> 含日期、注册数、成交笔数、成交额。<code>categories</code> 含有货在售商品分类数量</td>
+</tr>
+<tr>
+<td><code>POST /promotions</code></td>
+<td>卖家传 <code>itemId</code>、<code>kind</code>、<code>discount</code>、<code>minSpend</code>、<code>quota</code>、<code>startsAt</code>、<code>endsAt</code>。时间为毫秒时间戳，开始传 0 表示立即生效</td>
+</tr>
+<tr>
+<td><code>GET /promotions</code></td>
+<td><code>itemId</code> 可选，<code>mine=true</code> 只看自己持有资格的未结束活动。<code>page</code> 和 <code>size</code> 默认 1、12</td>
+</tr>
+<tr>
+<td><code>PUT /promotions/{id}/claim</code></td>
+<td>领取 COUPON，同一买家重复领取不额外减量。FLASH 在下单时直接抢</td>
+</tr>
+<tr>
+<td><code>POST /orders</code></td>
+<td>原有参数之外可传 <code>promotionId</code>，<code>expectedPrice</code> 填原始单价，不能传折后价。订单列表的 <code>info</code> 增加 <code>promotionKind</code>、<code>discount</code></td>
+</tr>
+</tbody>
+</table>
+<p>以 29.90 元商品为例，先在卖家网页创建一张减 5 元券，买家领券后用下方结构下单。将两个编号替换成实际值。结果 <code>unitPrice</code> 为 29.90，<code>total</code> 为 24.90。若另选活动，必须换请求号。</p>
+<pre><code class="language-json">{&quot;itemId&quot;:13,&quot;quantity&quot;:1,&quot;expectedPrice&quot;:29.90,&quot;requestId&quot;:&quot;demo_coupon_0001&quot;,&quot;promotionId&quot;:1}
+</code></pre>
+<h2>初版交付基线 · 2026 年 12 月 17 日</h2>
 <table>
 <thead>
 <tr>
@@ -7338,4 +7551,40 @@ examples = {
 </table>
 <p><strong>增量代码</strong>　<code>docs/phase-two.patch</code> 以第一阶段提交 <code>ea75a6b</code> 为基线，含 36 个源码、测试与脚本文件的改动。当前版本已合入，不要重复应用。新增七张表，原表保持原结构。商品照片与售后凭证的处理逻辑提取到 <code>ImageCodec</code>，新旧模块复用相同格式校验。</p>
 <p><strong>配套材料</strong>　第 01 章有耳机退款演示，第 02 章第 48–51 节拆解知识点，第 03 章新增第 187–202 题，第 04 章更新 1 分钟和 3 分钟口述，第 05 章保存 222 项测试与两阶段浏览器回归结果。下一阶段的推荐、看板和秒杀没有纳入这次交付。</p>
+<h2>第三阶段 · 推荐、运营统计、单品优惠和秒杀</h2>
+<p><strong>目标与改动</strong>　覆盖 09 商品推荐、12 数据可视化后台、14 优惠券与秒杀。保留模拟钱包和线下面交。新增 GitHub Actions 三容器验收，未接入外部支付渠道。</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>新知识和实现</th>
+<th>面试官可能追问</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>catalog/DiscoveryController.java</code>、<code>mapper/DiscoveryMapper.java</code>、<code>Market.vue</code></td>
+<td>登录身份、最近足迹、按品类加权、首次使用时回退到热门</td>
+<td>为什么清空足迹后仍会有推荐？</td>
+</tr>
+<tr>
+<td><code>admin/InsightsController.java</code>、<code>mapper/InsightsMapper.java</code>、<code>Insights.vue</code></td>
+<td>日历日期、毫秒边界、聚合与补零、动态图表</td>
+<td>当天有售后退款，成交额会减少吗？</td>
+</tr>
+<tr>
+<td><code>promotion/PromotionService.java</code>、<code>mapper/PromotionMapper.java</code>、<code>OrderService.java</code>、<code>Offers.vue</code>、<code>OfferEditor.vue</code></td>
+<td>活动锁、资格唯一约束、金额计算、取消恢复、请求重试</td>
+<td>一个原价请求和一个秒杀请求竞争时会发生什么？</td>
+</tr>
+<tr>
+<td><code>.github/workflows/compose.yml</code>、<code>scripts/verify-compose.py</code>、<code>scripts/growth-smoke.py</code></td>
+<td>临时项目、随机凭据、容器健康检查、缓存过期和重启读回</td>
+<td>为什么光看容器运行状态还不够？</td>
+</tr>
+</tbody>
+</table>
+<p><strong>增量代码</strong>　<code>docs/phase-three.patch</code> 相对第二阶段提交 <code>6e81fb6</code> 汇总 27 个源码、测试、工作流与打包脚本文件。包含前置验收提交 <code>b6162b8</code>。当前代码已合入，无需重复应用。新增 <code>item_visit</code>、<code>promotion</code>、<code>promotion_holder</code>、<code>order_promotion</code> 四张表，旧表结构保留。</p>
+<p><strong>学习路线</strong>　第 01 章用 268 元耳机演示，第 02 章第 52–55 节对照代码，第 03 章第 203–220 题覆盖基础与追问，第 04 章重写两版口述稿，第 05 章记录测试、环境和新增接口。</p>
+<p><strong>当前边界</strong>　单品优惠由卖家承担，每单只选一种，活动规则发布后不可修改。当前只做可解释的推荐和七天汇总。测试验证了指定竞争场景，没有得出大流量下的吞吐结论。到此阶段停止开发，仓库推送仍会触发验收。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>

@@ -13,10 +13,13 @@ public interface SupportMapper {
 
     @Select("""
         <script>
-        SELECT o.id,p.state,p.release_at,c.state AS service_state,(r.id IS NOT NULL) AS reviewed
+        SELECT o.id,p.state,p.release_at,c.state AS service_state,(r.id IS NOT NULL) AS reviewed,
+               promo.kind AS promotion_kind,promo.discount
         FROM trade_order o LEFT JOIN payment p ON p.order_id=o.id
         LEFT JOIN service_case c ON c.order_id=o.id
         LEFT JOIN trade_review r ON r.order_id=o.id AND r.author_id=#{user}
+        LEFT JOIN order_promotion op ON op.order_id=o.id
+        LEFT JOIN promotion promo ON promo.id=op.promotion_id
         WHERE o.id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
           AND (o.buyer_id=#{user} OR o.seller_id=#{user})

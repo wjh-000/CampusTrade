@@ -32,7 +32,25 @@ export interface Meeting {
   confirmed: boolean
   version: number
 }
+export interface Offer {
+  id: number
+  itemId: number
+  sellerId: number
+  title: string
+  kind: 'COUPON' | 'FLASH'
+  minSpend: number
+  discount: number
+  price: number
+  stock: number
+  remaining: number
+  startsAt: number
+  endsAt: number
+  held: boolean
+  used: boolean
+}
 export interface OrderInfo {
+  promotionKind?: Offer['kind']
+  discount?: number
   payment: 'HELD' | 'PROTECTED' | 'FROZEN' | 'REFUNDED' | 'SETTLED' | null
   releaseAt: number | null
   serviceState: string | null

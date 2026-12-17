@@ -48,6 +48,8 @@ public class TradeController {
         this.notices = notices;
     }
 
+    @Operation(summary="预订商品，可选用一场秒杀或一张已领优惠券",
+            description="expectedPrice 是商品原单价，promotionId 可省略。折后总额由服务端计算。重试使用相同请求号，改数量或活动需换号。")
     @PostMapping("/orders")
     public Api<TradeOrder> create(@AuthenticationPrincipal Account user,
                                   @Valid @RequestBody OrderService.Checkout request) {

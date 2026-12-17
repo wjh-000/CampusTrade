@@ -238,3 +238,49 @@ CREATE TABLE IF NOT EXISTS item_report (
   INDEX idx_report_queue (state, id),
   INDEX idx_report_user (reporter_id, id)
 );
+
+-- 一个用户对同一件商品只保留最近一次访问。删除足迹不影响收藏和交易。
+CREATE TABLE IF NOT EXISTS item_visit (
+  user_id BIGINT NOT NULL,
+  item_id BIGINT NOT NULL,
+  visited_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, item_id),
+  FOREIGN KEY (user_id) REFERENCES account(id),
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  INDEX idx_visit_recent (user_id, visited_at)
+);
+
+-- 活动规则发布后不可变。优惠券在领取时占名额，秒杀在下单时占名额。
+CREATE TABLE IF NOT EXISTS promotion (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  item_id BIGINT NOT NULL,
+  kind VARCHAR(10) NOT NULL CHECK (kind IN ('COUPON','FLASH')),
+  discount DECIMAL(10,2) NOT NULL CHECK (discount > 0),
+  min_spend DECIMAL(10,2) NOT NULL CHECK (min_spend >= 0),
+  quota INT NOT NULL,
+  remaining INT NOT NULL,
+  CHECK (remaining >= 0 AND remaining <= quota),
+  starts_at BIGINT NOT NULL,
+  ends_at BIGINT NOT NULL,
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  INDEX idx_promo_item (item_id, ends_at),
+  INDEX idx_promo_end (ends_at)
+);
+
+CREATE TABLE IF NOT EXISTS promotion_holder (
+  promotion_id BIGINT NOT NULL,
+  buyer_id BIGINT NOT NULL,
+  order_id BIGINT UNIQUE,
+  PRIMARY KEY (promotion_id, buyer_id),
+  FOREIGN KEY (promotion_id) REFERENCES promotion(id),
+  FOREIGN KEY (buyer_id) REFERENCES account(id),
+  FOREIGN KEY (order_id) REFERENCES trade_order(id)
+);
+
+-- 即使取消后归还资格，重试也需要知道原请求选了哪个活动。
+CREATE TABLE IF NOT EXISTS order_promotion (
+  order_id BIGINT PRIMARY KEY,
+  promotion_id BIGINT NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  FOREIGN KEY (promotion_id) REFERENCES promotion(id)
+);

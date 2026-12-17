@@ -6,6 +6,18 @@
 
 [快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/schema.sql) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
 
+## 第三阶段 · 从浏览推荐到优惠成交
+
+[![Docker 三容器验收](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml/badge.svg)](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml)
+
+用两个独立浏览器窗口登录卖家和买家。卖家进入「我的发布 → 设置优惠」，给 268 元耳机发一张减 8 元的券。买家进入「市集 → 领券秒杀」，领券后点「查看商品」，确认下单价为 260 元。接单、收货后，管理员进入「管理 → 运营看板」，查看当天新增的一笔 260 元成交。
+
+| 场景 | 设计与边界 | 代码入口 |
+|---|---|---|
+| 浏览足迹与猜你喜欢 | 按品类汇总近 30 天足迹、收藏和完成订单。无历史时按销量和新品排序。足迹仅本人可见，可清空 | [DiscoveryMapper](src/main/java/cn/campustrade/mapper/DiscoveryMapper.java) |
+| 管理员看板 | 展示近七天成交额、订单数、新增用户与当前在售分类。成交额按折后价计算，包含线下订单，不扣售后退款 | [InsightsController](src/main/java/cn/campustrade/admin/InsightsController.java) · [前端图表](web/src/Insights.vue) |
+| 单品券与秒杀 | 卖家为自己的商品让利，每单选一个活动。原价和秒杀共用库存，活动另有名额。锁行与条件更新防止超卖，取消或超时返还资格 | [PromotionService](src/main/java/cn/campustrade/promotion/PromotionService.java) · [下单事务](src/main/java/cn/campustrade/order/OrderService.java) |
+
 ## 第二阶段 · 一笔 268 元订单如何退款
 
 在「个人信息 → 我的钱包」模拟充值 300 元，买家预订耳机，卖家接单。买家点击「模拟支付」，余额变为 32 元。确认收货后，卖家能看到 268 元待结算收入。买家上传凭证，卖家提出异议，管理员核对后同意退款，买家余额回到 300 元。全部操作仅使用虚拟金额。
@@ -118,9 +130,10 @@ cd CampusTrade
 
 ## 运行测试与部署
 
-- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第二阶段完整回归在本地通过 222 项测试，详见[验收记录](docs/05-验收与接口.md)。
+- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第三阶段完整回归在本地通过 232 项测试，详见[验收记录](docs/05-验收与接口.md)。
 - 在独立演示库运行 `python scripts/smoke.py 18081`，脚本会创建测试账号、订单和商品。请用实际服务端口替换 18081。
-- [第一阶段双窗口验收](scripts/phase-one.cjs) 和 [第二阶段三角色验收](scripts/phase-two.cjs) 均使用独立浏览器会话。复现方法见[运行与部署手册](docs/运行与部署.md)。
+- [第一阶段双窗口验收](scripts/phase-one.cjs)、[第二阶段三角色验收](scripts/phase-two.cjs) 和 [第三阶段优惠验收](scripts/phase-three.cjs) 均使用独立浏览器会话。复现方法见[运行与部署手册](docs/运行与部署.md)。
+- 启动 Docker 后可单独运行 `python scripts/verify-compose.py`。与 GitHub Actions 共用的[验收脚本](scripts/verify-compose.py)会生成临时密码、端口、项目和数据卷，实际启动三容器，跑 HTTP 并发用例，核对 Redis 缓存，重启应用并检查订单数，最后清理测试资源。只检查配置时追加 `--config-only`。
 - 使用 MySQL 8 和 Redis 时，可在 PowerShell 执行下面的 Docker Compose 命令。脚本会创建本机密钥文件，数据库与缓存使用独立容器。环境变量、超时配置和排错方法见[运行与部署手册](docs/运行与部署.md)。
 
 ```powershell

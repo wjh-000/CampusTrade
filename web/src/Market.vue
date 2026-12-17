@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import {
   Heart,
+  History,
+  Sparkles,
+  Ticket,
+  Store,
   MessageCircle,
   LayoutGrid,
   MonitorSmartphone,
@@ -26,9 +30,12 @@ import {
   toast,
   message,
   user,
+  type Offer,
   type Item,
   type Page,
 } from './api'
+import Offers from './Offers.vue'
+import OfferEditor from './OfferEditor.vue'
 import Cover from './Cover.vue'
 import Carousel from './Carousel.vue'
 import Modal from './Modal.vue'
@@ -70,6 +77,58 @@ const browsing = mode === 'market' || mode === 'favorites'
 const saved = ref(false)
 const saving = ref(false)
 const edit = ref<Item>()
+const promoting = ref<Item>()
+const feeds = {
+  market: ['逛市集', Store],
+  recommendations: ['猜你喜欢', Sparkles],
+  history: ['浏览足迹', History],
+  deals: ['领券秒杀', Ticket],
+} as const
+const feed = ref<keyof typeof feeds>('market')
+const offers = ref<Offer[]>([])
+const chosen = ref<number>()
+const selected = computed(() => offers.value.find((o) => o.id === chosen.value))
+const subtotal = computed(() => Math.round((detail.value?.price ?? 0) * 100) * quantity.value)
+const payable = computed(
+  () => (subtotal.value - Math.round((selected.value?.discount ?? 0) * 100)) / 100,
+)
+const invalid = computed(
+  () =>
+    !!selected.value &&
+    (subtotal.value < Math.round(selected.value.minSpend * 100) || payable.value <= 0),
+)
+const confirming = ref(false)
+function switchFeed(next: keyof typeof feeds) {
+  if (next !== 'market' && !user.value) return emit('login')
+  feed.value = next
+  confirming.value = false
+  load()
+}
+async function clearHistory() {
+  await api('/me/history', 'DELETE')
+  confirming.value = false
+  await load()
+  toast('已清空自己的浏览足迹')
+}
+async function claim(o: Offer) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await api('/promotions/' + o.id + '/claim', 'PUT')
+    if (offers.value.includes(o)) {
+      o.held = true
+      chosen.value = o.id
+      changeOffer()
+    }
+    toast('已领券，已为本单选中')
+  } finally {
+    busy.value = false
+  }
+}
+function changeOffer() {
+  if (selected.value?.kind === 'FLASH') quantity.value = 1
+  changeQuantity()
+}
 const quantity = ref(1)
 const loading = ref(true)
 const busy = ref(false)
@@ -91,7 +150,11 @@ async function load(n = 1) {
   }
   try {
     let result: Page<Item>
-    if (
+    if (feed.value === 'deals') return
+    if (feed.value !== 'market') {
+      const rows = await api<Item[]>('/me/' + feed.value)
+      result = { rows, total: rows.length, page: 1, size: 40 }
+    } else if (
       publicView &&
       filters.sort === 'HOT' &&
       !q &&
@@ -123,12 +186,25 @@ function reset() {
   Object.assign(filters, { quality: '', category: '', min: '', max: '', sort: 'NEWEST' })
   load()
 }
-async function inspect(row: Item) {
+async function inspect(row: Item | Offer, preferred?: number) {
   message.value = ''
-  const [item, favorite] = await Promise.all([
-    browsing ? api<Item>('/items/' + row.id) : row,
-    user.value && browsing ? api<boolean>('/favorites/' + row.id) : false,
+  const id = 'itemId' in row ? row.itemId : row.id
+  const personalized = browsing && user.value && user.value.id !== row.sellerId
+  const [item, favorite, promos] = await Promise.all([
+    browsing || 'itemId' in row ? api<Item>('/items/' + id) : row,
+    user.value && browsing ? api<boolean>('/favorites/' + id) : false,
+    personalized ? api<Page<Offer>>('/promotions?itemId=' + id) : undefined,
+    // 足迹写入失败不阻塞看商品。等待响应可避免立即切到足迹页时读到旧列表。
+    personalized ? api('/me/history/' + id, 'PUT').catch(() => undefined) : undefined,
   ])
+  const now = Date.now()
+  offers.value = (promos?.rows ?? []).filter(
+    (o) => !o.used && (o.held || o.remaining > 0) && now >= o.startsAt && now < o.endsAt,
+  )
+  chosen.value = offers.value.find((o) => o.id === preferred && (o.held || o.kind === 'FLASH'))?.id
+  if (preferred && !chosen.value && personalized) {
+    toast('此优惠当前不可用，未选中优惠，请确认价格')
+  }
   saved.value = favorite
   detail.value = item
   quantity.value = 1
@@ -175,6 +251,7 @@ async function checkout() {
       itemId: detail.value.id,
       quantity: quantity.value,
       expectedPrice: detail.value.price,
+      promotionId: chosen.value,
       requestId,
     })
     detail.value = undefined
@@ -197,7 +274,32 @@ async function change(row: Item) {
 onMounted(() => load())
 </script>
 <template>
-  <template v-if="mode === 'market'">
+  <div v-if="mode === 'market' && !q" class="feeds" aria-label="市集频道">
+    <button
+      v-for="([label, icon], key) in feeds"
+      :key="key"
+      :aria-pressed="feed === key"
+      @click="switchFeed(key)"
+    >
+      <component :is="icon" />{{ label }}
+    </button>
+  </div>
+  <div v-if="feed === 'history'" class="row between section">
+    <span class="muted">仅自己可见 · 最近浏览的 40 件在售商品</span>
+    <button v-if="page.rows.length" class="link red" @click="confirming = true">清空足迹</button>
+  </div>
+  <Modal v-if="confirming" title="清空浏览足迹" @close="confirming = false">
+    <div class="stack">
+      将删除你的全部浏览记录，保留收藏和订单。<button class="primary" @click="clearHistory">
+        确认清空
+      </button>
+    </div>
+  </Modal>
+  <p class="section muted" v-if="feed === 'recommendations'">
+    参考你近 30 天浏览的品类、收藏和已完成订单。暂无偏好时，优先展示热门商品。
+  </p>
+  <Offers v-if="feed === 'deals'" @show="(o) => inspect(o, o.id)" />
+  <template v-if="mode === 'market' && feed === 'market'">
     <div class="toolbar row between">
       <div class="row tabs">
         <button
@@ -259,80 +361,94 @@ onMounted(() => load())
   <p v-if="mode === 'favorites'" class="section muted">
     收藏不占库存。在售商品降价时，你会收到站内通知。
   </p>
-  <div v-if="loading || failed || !page.rows.length" class="empty">
-    <PackageOpen />
-    {{
-      loading
-        ? '加载中…'
-        : failed
-          ? '暂时无法获取列表'
-          : mode === 'favorites'
-            ? '还没有收藏，在商品详情点一下爱心吧'
-            : '暂无符合条件的商品'
-    }}
-    <button class="link" v-if="!loading" @click="reset">{{ failed ? '重试' : '重新加载' }}</button>
-  </div>
-  <div class="cards" v-else>
-    <article v-for="row in page.rows" :key="row.id">
-      <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
-        <PackageOpen />{{ row.title }} · #{{ row.id }}
-      </div>
-      <button v-else class="product" @click="inspect(row)">
-        <div class="image">
-          <Cover :cover="row.cover" /><span class="tag">{{
-            mode === 'favorites' ? '#' + row.id : qualities[row.quality]
-          }}</span>
-        </div>
-        <div class="copy">
-          <h3>{{ row.title }}</h3>
-          <div class="row between">
-            <strong class="price"><small>¥</small>{{ money(row.price) }}</strong>
-            <span class="status" v-if="mode !== 'market'"
-              >{{ states[row.status] }} · {{ row.stock }} 件</span
-            >
-            <span v-else class="muted">{{ categories[row.category] }}</span>
-          </div>
-          <div v-if="mode !== 'favorites'" class="row between meta">
-            <span><MapPin />{{ row.location }}</span
-            ><time>{{ date(row.createdAt) }}</time>
-          </div>
-        </div>
+  <template v-if="feed !== 'deals'">
+    <div v-if="loading || failed || !page.rows.length" class="empty">
+      <PackageOpen />
+      {{
+        loading
+          ? '加载中…'
+          : failed
+            ? '暂时无法获取列表'
+            : mode === 'favorites'
+              ? '还没有收藏，在商品详情点一下爱心吧'
+              : feed === 'history'
+                ? '还没有浏览足迹'
+                : '暂无符合条件的商品'
+      }}
+      <button class="link" v-if="!loading" @click="reset">
+        {{ failed ? '重试' : '重新加载' }}
       </button>
-      <div v-if="mode === 'favorites'" class="actions row">
-        <button class="link" :disabled="saving" @click="toggleFavorite(row.id, true)">
-          <Heart fill="currentColor" />移出收藏
+    </div>
+    <div class="cards" v-else>
+      <article v-for="row in page.rows" :key="row.id">
+        <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
+          <PackageOpen />{{ row.title }} · #{{ row.id }}
+        </div>
+        <button v-else class="product" @click="inspect(row)">
+          <div class="image">
+            <Cover :cover="row.cover" /><span class="tag">{{
+              mode === 'favorites' ? '#' + row.id : qualities[row.quality]
+            }}</span>
+          </div>
+          <div class="copy">
+            <h3>{{ row.title }}</h3>
+            <div class="row between">
+              <strong class="price"><small>¥</small>{{ money(row.price) }}</strong>
+              <span class="status" v-if="mode !== 'market'"
+                >{{ states[row.status] }} · {{ row.stock }} 件</span
+              >
+              <span v-else class="muted">{{ categories[row.category] }}</span>
+            </div>
+            <div v-if="mode !== 'favorites'" class="row between meta">
+              <span><MapPin />{{ row.location }}</span
+              ><time>{{ date(row.createdAt) }}</time>
+            </div>
+          </div>
         </button>
-      </div>
-      <div v-else-if="mode !== 'market'" class="actions row">
-        <button
-          class="link"
-          v-if="mode === 'mine'"
-          :disabled="row.status === 'BLOCKED'"
-          @click="edit = row"
-        >
-          编辑
-        </button>
-        <button
-          class="link"
-          :disabled="mode === 'mine' && row.status === 'BLOCKED'"
-          @click="change(row)"
-        >
-          {{ row.status === 'ACTIVE' ? (mode === 'admin' ? '封禁下架' : '下架') : '重新上架' }}
-        </button>
-      </div>
-    </article>
-  </div>
-  <Pager
-    v-if="!failed"
-    :page="page.page"
-    :total="page.total"
-    :size="page.size"
-    @change="
-      (n) => {
-        load(n)
-      }
-    "
-  />
+        <div v-if="mode === 'favorites'" class="actions row">
+          <button class="link" :disabled="saving" @click="toggleFavorite(row.id, true)">
+            <Heart fill="currentColor" />移出收藏
+          </button>
+        </div>
+        <div v-else-if="mode !== 'market'" class="actions row">
+          <button
+            class="link"
+            v-if="mode === 'mine'"
+            :disabled="row.status === 'BLOCKED'"
+            @click="edit = row"
+          >
+            编辑
+          </button>
+          <button
+            class="link"
+            v-if="mode === 'mine' && row.status === 'ACTIVE' && row.stock && row.price > 0.01"
+            @click="promoting = row"
+          >
+            设置优惠
+          </button>
+          <button
+            class="link"
+            :disabled="mode === 'mine' && row.status === 'BLOCKED'"
+            @click="change(row)"
+          >
+            {{ row.status === 'ACTIVE' ? (mode === 'admin' ? '封禁下架' : '下架') : '重新上架' }}
+          </button>
+        </div>
+      </article>
+    </div>
+    <Pager
+      v-if="!failed"
+      :page="page.page"
+      :total="page.total"
+      :size="page.size"
+      @change="
+        (n) => {
+          load(n)
+        }
+      "
+    />
+  </template>
+  <OfferEditor v-if="promoting" :item="promoting" @close="promoting = undefined" />
   <Editor
     v-if="edit"
     :item="edit"
@@ -382,6 +498,38 @@ onMounted(() => load())
       </div>
       <template v-if="browsing && user?.id !== detail.sellerId && detail.stock">
         <form @submit.prevent="checkout" class="stack">
+          <div class="stack savings" v-if="offers.length">
+            <label
+              >本单优惠<select v-model="chosen" @change="changeOffer" :disabled="busy">
+                <option :value="undefined">不使用优惠</option>
+                <option
+                  v-for="o in offers.filter((x) => x.kind === 'FLASH' || x.held)"
+                  :key="o.id"
+                  :value="o.id"
+                >
+                  {{ o.kind === 'FLASH' ? '秒杀 · 限一件' : '优惠券'
+                  }}{{ o.minSpend ? ' · 满 ¥' + money(o.minSpend) : '' }} · 减 ¥{{
+                    money(o.discount)
+                  }}
+                </option>
+              </select></label
+            >
+            <button
+              v-for="o in offers.filter((x) => x.kind === 'COUPON' && !x.held)"
+              :key="o.id"
+              :disabled="busy"
+              type="button"
+              class="link"
+              @click="claim(o)"
+            >
+              领取{{ o.minSpend ? '满 ¥' + money(o.minSpend) : '' }}减 ¥{{ money(o.discount) }} 券
+            </button>
+            <small v-if="selected"
+              >已减 ¥{{ money(selected.discount) }} · {{ date(selected.endsAt) }} 结束 ·
+              每单限一种优惠</small
+            >
+            <small v-if="invalid" class="red">未达到优惠条件，请调整数量或取消使用优惠。</small>
+          </div>
           <label
             >购买数量<input
               v-model.number="quantity"
@@ -389,6 +537,7 @@ onMounted(() => load())
               required
               min="1"
               :max="Math.min(detail.stock, 99)"
+              :disabled="busy || selected?.kind === 'FLASH'"
               @input="changeQuantity"
           /></label>
           <small>
@@ -397,9 +546,9 @@ onMounted(() => load())
               >卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template
             >
           </small>
-          <button class="primary" :disabled="busy">
+          <button class="primary checkout" :disabled="busy || invalid">
             <ShoppingBag />{{
-              user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买'
+              invalid ? '暂不可用此优惠' : user ? '确认下单 · ¥' + money(payable) : '登录后购买'
             }}
           </button>
         </form>
@@ -436,3 +585,48 @@ onMounted(() => load())
     </form>
   </Modal>
 </template>
+
+<style scoped>
+.feeds {
+  display: flex;
+  gap: 6px;
+  margin: 22px 0;
+  padding: 5px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  width: fit-content;
+  max-width: 100%;
+}
+.feeds button {
+  padding: 10px 18px;
+  border-radius: 11px;
+  font-weight: 600;
+}
+.feeds button[aria-pressed='true'] {
+  color: white;
+  background: var(--blue);
+}
+.checkout {
+  position: sticky;
+  bottom: 10px;
+  box-shadow: 0 0 0 10px white;
+}
+.savings {
+  padding: 14px;
+  background: var(--light);
+  border-radius: 14px;
+}
+@media (max-width: 620px) {
+  .feeds {
+    width: 100%;
+    gap: 0;
+  }
+  .feeds button {
+    flex: 1;
+    padding: 9px 1px;
+    font-size: 13px;
+    flex-direction: column;
+  }
+}
+</style>

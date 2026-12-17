@@ -2,6 +2,7 @@ package cn.campustrade.order;
 
 import cn.campustrade.catalog.MarketCache;
 import cn.campustrade.wallet.WalletService;
+import cn.campustrade.promotion.PromotionService;
 import cn.campustrade.common.*;
 import cn.campustrade.config.OrderTiming;
 import cn.campustrade.mapper.*;
@@ -20,10 +21,13 @@ public class OrderService {
     private final NoticeMapper notices;
     private final MarketCache cache;
     private final WalletService wallet;
+    private final PromotionService promotions;
     private final long ttl;
 
     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
-                        NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet) {
+                        NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet,
+                        PromotionService promotions) {
+        this.promotions = promotions;
         this.wallet = wallet;
         this.users = users;
         this.orders = orders;
@@ -35,7 +39,12 @@ public class OrderService {
 
     public record Checkout(@NotNull @Positive Long itemId, @Min(1) @Max(99) int quantity,
                            @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal expectedPrice,
-                           @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId) {}
+                           @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId,
+                           @Positive Long promotionId) {
+        public Checkout(Long itemId, int quantity, BigDecimal expectedPrice, String requestId) {
+            this(itemId, quantity, expectedPrice, requestId, null);
+        }
+    }
 
     @Transactional
     public TradeOrder place(long buyer, Checkout req) {
@@ -46,7 +55,8 @@ public class OrderService {
                 .eq("buyer_id", buyer).eq("request_id", req.requestId));
         if (prior != null) {
             if (!prior.itemId.equals(req.itemId) || prior.quantity != req.quantity
-                    || prior.unitPrice.compareTo(req.expectedPrice) != 0) {
+                    || prior.unitPrice.compareTo(req.expectedPrice) != 0
+                    || !promotions.matches(prior.id, req.promotionId)) {
                 throw Problem.conflict("相同请求号不能用于不同订单");
             }
             return prior;
@@ -74,7 +84,9 @@ public class OrderService {
         order.status = "PENDING";
         order.createdAt = order.updatedAt = now;
         order.expiresAt = now + ttl;
+        Promotion rule = promotions.apply(order, req.promotionId);
         orders.insert(order);
+        promotions.bind(order, rule);
         announce(order, "已下单，等待卖家接单");
         cache.evictOnCommit(item.id);
         return order;
@@ -108,6 +120,7 @@ public class OrderService {
         String message = switch (target) {
             case "CANCELLED", "EXPIRED" -> {
                 if (items.release(order.itemId, order.quantity, now) != 1) throw Problem.missing();
+                promotions.restore(order.id);
                 yield "EXPIRED".equals(target) ? "已超时，库存已释放" : "已取消，库存已释放";
             }
             case "COMPLETED" -> {

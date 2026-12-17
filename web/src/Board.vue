@@ -18,6 +18,7 @@ import Cover from './Cover.vue'
 import Modal from './Modal.vue'
 import MeetingPanel from './MeetingPanel.vue'
 import OrderTools from './OrderTools.vue'
+import Insights from './Insights.vue'
 import Reports from './Reports.vue'
 import SupportQueue from './SupportQueue.vue'
 
@@ -25,7 +26,7 @@ const { view, refresh } = defineProps<{ view: string; refresh: number }>()
 const emit = defineEmits<{ changed: []; chat: [number]; wallet: [] }>()
 const admin = view === 'admin'
 const tabs = admin
-  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核']
+  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板']
   : ['我买到的', '我卖出的']
 const tab = ref(0)
 const orders = ref<Order[]>([])
@@ -95,7 +96,7 @@ watch(
 onMounted(() => load())
 </script>
 <template>
-  <div class="row tabs section" v-if="view !== 'notices'">
+  <div class="row tabs section" :class="{ 'admin-tabs': admin }" v-if="view !== 'notices'">
     <button
       v-for="(name, i) in tabs"
       :class="{ active: i === tab }"
@@ -116,6 +117,7 @@ onMounted(() => load())
   <Market v-if="admin && tab === 1" :key="refresh" mode="admin" />
   <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
   <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
+  <Insights v-else-if="admin && tab === 5" :key="refresh" />
   <template v-else>
     <div class="empty" v-if="loading || !total">
       <Inbox />{{ loading ? '加载中…' : '这里还没有记录' }}
@@ -165,6 +167,11 @@ onMounted(() => load())
             }}</small
           >
           <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
+          <span class="current" v-if="o.info?.discount"
+            >{{ o.info.promotionKind === 'FLASH' ? '限时秒杀' : '单品券' }} · 已减 ¥{{
+              money(o.info.discount)
+            }}</span
+          >
           <small
             >{{ o.meeting ? '原定地点' : '面交' }} · {{ o.location }}
             {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
@@ -228,3 +235,16 @@ onMounted(() => load())
     </div>
   </Modal>
 </template>
+
+<style scoped>
+@media (max-width: 640px) {
+  .admin-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    background: white;
+    border-radius: 14px;
+    padding: 6px;
+  }
+}
+</style>

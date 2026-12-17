@@ -1,0 +1,2275 @@
+diff --git a/.github/workflows/compose.yml b/.github/workflows/compose.yml
+new file mode 100644
+index 0000000..ffa3e38
+--- /dev/null
++++ b/.github/workflows/compose.yml
+@@ -0,0 +1,17 @@
++name: Docker integration
++on:
++  push:
++    branches: [main]
++  workflow_dispatch:
++permissions:
++  contents: read
++jobs:
++  verify:
++    runs-on: ubuntu-latest
++    timeout-minutes: 25
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          persist-credentials: false
++      - name: Build and exercise app, MySQL and Redis
++        run: python3 scripts/verify-compose.py
+diff --git a/scripts/growth-smoke.py b/scripts/growth-smoke.py
+new file mode 100644
+index 0000000..6b3e003
+--- /dev/null
++++ b/scripts/growth-smoke.py
+@@ -0,0 +1,60 @@
++"""需要独立测试库和 ADMIN_PASSWORD。通过 HTTP 核对第三阶段的真实 MySQL 行为。"""
++import os
++import time
++import uuid
++from smoke import call, race, signup, prefix
++
++
++admin = call("/auth/login", body=dict(username="admin", password=os.environ["ADMIN_PASSWORD"]))["token"]
++seller = signup(0)
++buyers = [signup(i) for i in range(1, 9)]
++item = call("/items", seller, dict(title="OFFER-" + prefix, description="优惠测试", category="LIFE",
++            quality="GOOD", location="北门", price=29.90, stock=3, cover="3"))
++iid = item["id"]
++for _ in range(2):
++    call("/me/history/" + str(iid), buyers[0], method="PUT")
++assert len(call("/me/history", buyers[0])) == 1 and not call("/me/history", buyers[1])
++assert call("/me/recommendations", buyers[0])[0]["category"] == "LIFE"
++assert call("/me/history", buyers[0], method="DELETE") == 1
++call("/admin/insights", seller, expect=(403,))
++before = call("/admin/insights", admin)["days"]
++assert len(before) == 7
++
++
++def create(kind):
++    return call("/promotions", seller, dict(itemId=iid, kind=kind, quota=1, minSpend=0,
++                discount=5, startsAt=0, endsAt=int(time.time()*1000) + 600000))["id"]
++
++
++def order(token, offer, code):
++    return call("/orders", token, dict(itemId=iid, quantity=1, expectedPrice=29.9,
++                promotionId=offer, requestId=code), expect=(200, 409))
++
++
++coupon = create("COUPON")
++claim = "/promotions/" + str(coupon) + "/claim"
++winners = race(buyers, lambda b: call(claim, b, method="PUT", expect=(200, 409)))
++assert winners.count(True) == 1
++buyer = buyers[winners.index(True)]
++call(claim, buyer, method="PUT")
++assert call("/promotions?mine=true", buyer)["rows"][0]["held"]
++code = uuid.uuid4().hex
++discounted = order(buyer, coupon, code)
++assert discounted["total"] == 24.9
++assert order(buyer, coupon, code)["id"] == discounted["id"]
++assert order(buyer, coupon, uuid.uuid4().hex) is None
++oid = "/orders/" + str(discounted["id"])
++call(oid + "/ACCEPT", seller, method="POST")
++call(oid + "/COMPLETE", buyer, method="POST")
++after = call("/admin/insights", admin)["days"]
++assert round(sum(d["amount"] for d in after)-sum(d["amount"] for d in before), 2) == 24.9
++print("PASS private history, picks, single coupon, retry and discounted sales dashboard")
++flash = create("FLASH")
++orders = race(buyers, lambda b: order(b, flash, uuid.uuid4().hex))
++won = [o for o in orders if o]
++assert len(won) == 1 and won[0]["total"] == 24.9
++assert call("/items/" + str(iid))["stock"] == 1
++call("/orders/" + str(won[0]["id"]) + "/CANCEL", seller, method="POST")
++assert call("/items/" + str(iid))["stock"] == 2
++assert order(buyers[0], flash, uuid.uuid4().hex)["total"] == 24.9
++print("PASS 8 buyers, one flash slot, stock rollback and re-entry")
+diff --git a/scripts/phase-three.cjs b/scripts/phase-three.cjs
+new file mode 100644
+index 0000000..4414c94
+--- /dev/null
++++ b/scripts/phase-three.cjs
+@@ -0,0 +1,113 @@
++// 仅在全新本地演示库运行。会模拟购物、足迹、领券、秒杀与统计。
++const { chromium } = require('playwright-core')
++const assert = require('node:assert/strict')
++const path = require('node:path')
++const port = Number(process.argv[2])
++assert(Number.isInteger(port) && port > 0 && port < 65536, '请指定隔离演示库端口')
++const base = 'http://127.0.0.1:' + port
++const button = (p, name) => p.getByRole('button', { name, exact: true })
++const waitText = (p, text) => p.getByText(text).first().waitFor()
++const errors = []
++
++async function login(browser, role, width) {
++  const p = await browser.newPage({ viewport: { width, height: 900 } })
++  p.setDefaultTimeout(7000)
++  p.on('pageerror', (e) => errors.push(e.message))
++  p.on('response', (r) => {
++    if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname)
++  })
++  await p.goto(base)
++  await p.locator('.account').click()
++  await button(p, role).click()
++  await p.locator('nav .account i').waitFor()
++  return p
++}
++
++async function checkWidth(p) {
++  assert(
++    await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
++    '页面横向溢出',
++  )
++}
++
++async function main() {
++  const browser = await chromium.launch({
++    channel: process.env.CT_BROWSER || 'msedge',
++    headless: true,
++  })
++  try {
++    const b = await login(browser, '买家', 390)
++    const s = await login(browser, '卖家', 1150)
++    const a = await login(browser, '管理员', 390)
++    const click = async (p, label) => button(p, label).click()
++
++    await click(s, '我的发布')
++    async function promote(title, kind) {
++      const card = s.locator('article').filter({ hasText: title })
++      await click(card, '设置优惠')
++      await s.getByLabel('优惠类型').selectOption(kind)
++      await s.getByLabel('每单减免').fill('8')
++      await click(s, '发布活动')
++      await s.locator('dialog').waitFor({ state: 'detached' })
++    }
++    await promote('降噪耳机', 'COUPON')
++    await promote('通勤自行车', 'FLASH')
++    await click(b, '领券秒杀')
++    await click(b, '立即领券')
++    await waitText(b, '已领取')
++    await checkWidth(b)
++    await click(b, '我参与的')
++    await b
++      .locator('.deal')
++      .filter({ hasText: '降噪耳机' })
++      .getByRole('button', { name: '查看商品' })
++      .click()
++    await click(b, '确认下单 · ¥260')
++    await waitText(b, '单品券 · 已减 ¥8')
++    await click(s, '订单')
++    await click(s, '我卖出的')
++    await click(s, '接单')
++    await click(s, '确认')
++    await waitText(s, '待面交')
++    await click(b, '刷新')
++    await click(b, '确认收货')
++    await click(b, '确认')
++    await waitText(b, '已完成')
++    await click(a, '管理')
++    await click(a, '运营看板')
++    await waitText(a, '成交金额趋势')
++    await waitText(a, '¥260')
++    await a.getByRole('button', { name: /新增用户/ }).click()
++    await waitText(a, '新增用户趋势')
++    await checkWidth(a)
++    console.log('PASS seller coupon, discounted checkout, mobile admin dashboard')
++    await click(b, '市集')
++    await click(b, '浏览足迹')
++    await waitText(b, '降噪耳机')
++    await click(b, '猜你喜欢')
++    await b.locator('.product').first().waitFor()
++    assert.equal(await b.locator('.product').filter({ hasText: '降噪耳机' }).count(), 0)
++    await click(b, '浏览足迹')
++    await click(b, '清空足迹')
++    await click(b, '确认清空')
++    await waitText(b, '还没有浏览足迹')
++    await click(b, '领券秒杀')
++    await b
++      .locator('.deal')
++      .filter({ hasText: '通勤自行车' })
++      .getByRole('button', { name: '查看商品' })
++      .click()
++    assert(await b.getByLabel('购买数量').isDisabled())
++    await click(b, '确认下单 · ¥172')
++    await waitText(b, '限时秒杀 · 已减 ¥8')
++    await checkWidth(b)
++    assert.deepEqual(errors, [])
++    console.log('PASS history, picks, clear and flash checkout')
++  } finally {
++    await browser.close()
++  }
++}
++main().catch((e) => {
++  console.error(e, errors)
++  process.exitCode = 1
++})
+diff --git a/scripts/release.py b/scripts/release.py
+index bb165f3..4743b10 100644
+--- a/scripts/release.py
++++ b/scripts/release.py
+@@ -32,7 +32,7 @@ def render():
+ def pack(destination):
+     include = ['pom.xml', 'mvnw', 'mvnw.cmd', '.mvn', '.dockerignore', '.gitignore', '.gitattributes',
+                'AGENTS.md',
+-               'Dockerfile', 'compose.yaml', 'build.cmd', 'run.cmd', 'campus-trade.jar',
++               '.github/workflows/compose.yml', 'Dockerfile', 'compose.yaml', 'build.cmd', 'run.cmd', 'campus-trade.jar',
+                'README.md', '学习手册.html', 'src', 'docs', 'scripts', 'web/src', 'web/public',
+                'web/index.html', 'web/package.json', 'web/package-lock.json', 'web/vite.config.ts',
+                'web/tsconfig.json']
+diff --git a/scripts/smoke.py b/scripts/smoke.py
+index bc6dcfc..6d0580a 100644
+--- a/scripts/smoke.py
++++ b/scripts/smoke.py
+@@ -43,44 +43,45 @@ def race(actors, fn):
+         return list(pool.map(run, actors))
+ 
+ 
+-seller = signup(0)
+-buyers = [signup(i) for i in range(1, 9)]
+-form = dict(title="TEST-" + prefix, description="联调用例", category="BOOKS",
+-            quality="GOOD", location="图书馆", price=29.9, stock=1, cover="3")
+-item = call("/items", seller, form)
+-path = "/items/" + str(item["id"])
+-assert call(path)["price"] == call(path)["price"] == 29.9
+-call("/items/hot")
+-call(path, buyers[0], dict(**form, version=0), "PUT", (403,))
+-form.update(price=19.9, version=0)
+-call(path, seller, form, "PUT")
+-assert call(path)["price"] == 19.9
+-assert call("/items?q=" + prefix + "&category=BOOKS&min=10&max=20")["total"] == 1
+-call("/admin/users", buyers[0], expect=(403,))
+-print("PASS register, login, access control, search, edit and cache invalidation")
++if __name__ == "__main__":
++    seller = signup(0)
++    buyers = [signup(i) for i in range(1, 9)]
++    form = dict(title="TEST-" + prefix, description="联调用例", category="BOOKS",
++                quality="GOOD", location="图书馆", price=29.9, stock=1, cover="3")
++    item = call("/items", seller, form)
++    path = "/items/" + str(item["id"])
++    assert call(path)["price"] == call(path)["price"] == 29.9
++    call("/items/hot")
++    call(path, buyers[0], dict(**form, version=0), "PUT", (403,))
++    form.update(price=19.9, version=0)
++    call(path, seller, form, "PUT")
++    assert call(path)["price"] == 19.9
++    assert call("/items?q=" + prefix + "&category=BOOKS&min=10&max=20")["total"] == 1
++    call("/admin/users", buyers[0], expect=(403,))
++    print("PASS register, login, access control, search, edit and cache invalidation")
+ 
+-request = dict(itemId=item["id"], expectedPrice=19.9, quantity=1, requestId=uuid.uuid4().hex)
+-results = race(buyers, lambda token: call("/orders", token, request, expect=(200, 409)))
+-assert sum(r is not None for r in results) == 1 and call(path)["stock"] == 0
+-winner = next(i for i, r in enumerate(results) if r)
+-order = results[winner]
+-oid = "/orders/" + str(order["id"])
+-assert call("/orders", buyers[winner], request)["id"] == order["id"]
+-call(oid + "/CANCEL", buyers[(winner + 1) % 8], {}, expect=(403,))
+-cancelled = race([seller, buyers[winner]], lambda t: call(oid + "/CANCEL", t, {}, expect=(200, 409)))
+-assert sum(r is not None for r in cancelled) == 1 and call(path)["stock"] == 1
+-print("PASS 8 buyers, 1 reserved, 7 conflicts, 2 cancellations, 1 restock")
++    request = dict(itemId=item["id"], expectedPrice=19.9, quantity=1, requestId=uuid.uuid4().hex)
++    results = race(buyers, lambda token: call("/orders", token, request, expect=(200, 409)))
++    assert sum(r is not None for r in results) == 1 and call(path)["stock"] == 0
++    winner = next(i for i, r in enumerate(results) if r)
++    order = results[winner]
++    oid = "/orders/" + str(order["id"])
++    assert call("/orders", buyers[winner], request)["id"] == order["id"]
++    call(oid + "/CANCEL", buyers[(winner + 1) % 8], {}, expect=(403,))
++    cancelled = race([seller, buyers[winner]], lambda t: call(oid + "/CANCEL", t, {}, expect=(200, 409)))
++    assert sum(r is not None for r in cancelled) == 1 and call(path)["stock"] == 1
++    print("PASS 8 buyers, 1 reserved, 7 conflicts, 2 cancellations, 1 restock")
+ 
+-request.update(requestId=uuid.uuid4().hex)
+-retries = race([buyers[0]] * 8, lambda token: call("/orders", token, request))
+-assert len({r["id"] for r in retries}) == 1 and call(path)["stock"] == 0
+-oid = "/orders/" + str(retries[0]["id"])
+-call(oid + "/ACCEPT", seller, {})
+-call(oid + "/COMPLETE", buyers[0], {})
+-assert call(path)["sales"] == 1
+-assert call("/notices/unread", seller) == 5
+-call("/notices/read", seller, method="PATCH")
+-assert call("/notices/unread", seller) == 0
+-call(path + "?active=false", seller, method="PATCH")
+-call(path, expect=(404,))
+-print("PASS 8 identical requests, 1 order, handoff, notices, delisting")
++    request.update(requestId=uuid.uuid4().hex)
++    retries = race([buyers[0]] * 8, lambda token: call("/orders", token, request))
++    assert len({r["id"] for r in retries}) == 1 and call(path)["stock"] == 0
++    oid = "/orders/" + str(retries[0]["id"])
++    call(oid + "/ACCEPT", seller, {})
++    call(oid + "/COMPLETE", buyers[0], {})
++    assert call(path)["sales"] == 1
++    assert call("/notices/unread", seller) == 5
++    call("/notices/read", seller, method="PATCH")
++    assert call("/notices/unread", seller) == 0
++    call(path + "?active=false", seller, method="PATCH")
++    call(path, expect=(404,))
++    print("PASS 8 identical requests, 1 order, handoff, notices, delisting")
+diff --git a/scripts/verify-compose.py b/scripts/verify-compose.py
+new file mode 100644
+index 0000000..d3da90d
+--- /dev/null
++++ b/scripts/verify-compose.py
+@@ -0,0 +1,67 @@
++"""独立 Compose 项目。随机密码与端口，不读取开发者的 .env，不复用已有数据卷。"""
++import json
++import os
++from pathlib import Path
++import secrets
++import socket
++import subprocess
++import sys
++import tempfile
++from urllib.request import urlopen
++
++ROOT = Path(__file__).resolve().parents[1]
++project = "ctcheck" + secrets.token_hex(8)
++env = os.environ.copy()
++for key in list(env):
++    if key.startswith(("COMPOSE_", "TRADE_")):
++        del env[key]
++for key in ("DB_PASSWORD", "MYSQL_ROOT_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD"):
++    env[key] = secrets.token_hex(24) + "Ct9!"
++with socket.socket() as sock:
++    sock.bind(("127.0.0.1", 0))
++    env["APP_PORT"] = str(sock.getsockname()[1])
++
++
++def compose(*args, capture=False):
++    command = ["docker", "compose", "-p", project, "--env-file", empty,
++               "-f", str(ROOT / "compose.yaml"), *args]
++    return subprocess.run(command, cwd=ROOT, env=env, check=True, text=True,
++                          stdout=subprocess.PIPE if capture else None).stdout
++
++
++def redis(command):
++    return compose("exec", "-T", "redis", "sh", "-ec",
++                   'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ' + command, capture=True).strip()
++
++
++with tempfile.TemporaryDirectory() as directory:
++    empty = str(Path(directory) / "empty.env")
++    Path(empty).touch()
++    compose("config", "--quiet")
++    if "--config-only" in sys.argv:
++        print("PASS Compose configuration only")
++        sys.exit(0)
++    subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True)
++    try:
++        compose("up", "--build", "--wait", "--wait-timeout", "300")
++        compose("ps")
++        subprocess.run([sys.executable, "smoke.py", env["APP_PORT"]], cwd=ROOT/"scripts", check=True)
++        subprocess.run([sys.executable, "growth-smoke.py", env["APP_PORT"]],
++                       cwd=ROOT/"scripts", env=env, check=True)
++        with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
++            assert response.status == 200
++        assert redis("ping") == "PONG"
++        assert int(redis("ttl ct:v1:hot")) > 0
++        print("PASS Redis contains a live product cache entry")
++        sql = 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -ucampus -N campus_trade -e "SELECT COUNT(*) FROM trade_order"'
++        count = compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True)
++        assert int(count) >= 5
++        compose("restart", "app")
++        compose("up", "--wait", "--wait-timeout", "180", "--no-build")
++        assert compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True) == count
++        with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items", timeout=10) as response:
++            assert json.load(response)["data"]["total"] >= 1
++        print("PASS app restart, readiness and MySQL order count", count.strip())
++    finally:
++        # 只回收这个随机项目生成的容器、镜像、网络和数据库卷。
++        compose("down", "--volumes", "--rmi", "local")
+diff --git a/src/main/java/cn/campustrade/admin/InsightsController.java b/src/main/java/cn/campustrade/admin/InsightsController.java
+new file mode 100644
+index 0000000..31cf2bd
+--- /dev/null
++++ b/src/main/java/cn/campustrade/admin/InsightsController.java
+@@ -0,0 +1,46 @@
++package cn.campustrade.admin;
++
++import cn.campustrade.common.Api;
++import cn.campustrade.mapper.InsightsMapper;
++import cn.campustrade.mapper.InsightsMapper.*;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import org.springframework.transaction.annotation.Transactional;
++import org.springframework.web.bind.annotation.*;
++import java.math.BigDecimal;
++import java.time.*;
++import java.util.*;
++
++@RestController
++@Tag(name="运营看板")
++public class InsightsController {
++    private final InsightsMapper mapper;
++
++    public InsightsController(InsightsMapper mapper) {
++        this.mapper = mapper;
++    }
++
++    public record Day(String date, long registrations, long orders, BigDecimal amount) {}
++    public record Dashboard(List<Day> days, List<CategoryCount> categories) {}
++
++    @Operation(summary="管理员查看北京时间近七日注册与交易趋势、当前在售商品分类",
++               description="按完成日计算折后成交额，含线下面交，不减后续退款，不代表实际入账。")
++    @GetMapping("/api/admin/insights")
++    @Transactional(readOnly=true)
++    public Api<Dashboard> dashboard() {
++        ZoneId zone = ZoneId.of("Asia/Shanghai");
++        LocalDate first = LocalDate.now(zone).minusDays(6);
++        long start = first.atStartOfDay(zone).toInstant().toEpochMilli();
++        long end = first.plusDays(7).atStartOfDay(zone).toInstant().toEpochMilli();
++        var counts = new long[7];
++        var sales = new Sales[7];
++        for (Growth g : mapper.growth(start, end)) counts[g.dayIndex()] = g.registrations();
++        for (Sales s : mapper.sales(start, end)) sales[s.dayIndex()] = s;
++        var days = new ArrayList<Day>();
++        for (int i=0; i<7; i++) {
++            Sales day = sales[i] == null ? new Sales(i, 0, BigDecimal.ZERO) : sales[i];
++            days.add(new Day(first.plusDays(i).toString(), counts[i], day.orders(), day.amount()));
++        }
++        return Api.ok(new Dashboard(days, mapper.categories()));
++    }
++}
+diff --git a/src/main/java/cn/campustrade/catalog/DiscoveryController.java b/src/main/java/cn/campustrade/catalog/DiscoveryController.java
+new file mode 100644
+index 0000000..bebe85e
+--- /dev/null
++++ b/src/main/java/cn/campustrade/catalog/DiscoveryController.java
+@@ -0,0 +1,52 @@
++package cn.campustrade.catalog;
++
++import cn.campustrade.common.*;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import org.springframework.security.core.annotation.AuthenticationPrincipal;
++import org.springframework.web.bind.annotation.*;
++import java.time.Duration;
++import java.util.List;
++
++@RestController
++@RequestMapping("/api/me")
++@Tag(name="个性化市集")
++public class DiscoveryController {
++    private final DiscoveryMapper discovery;
++    private final ItemMapper items;
++
++    public DiscoveryController(DiscoveryMapper discovery, ItemMapper items) {
++        this.discovery = discovery;
++        this.items = items;
++    }
++
++    @Operation(summary="更新自己的浏览足迹，重复访问只更新时间")
++    @PutMapping("/history/{itemId}")
++    public Api<Boolean> remember(@AuthenticationPrincipal Account user, @PathVariable long itemId) {
++        Item item = items.selectById(itemId);
++        if (item == null || !"ACTIVE".equals(item.status)) throw Problem.missing();
++        if (item.sellerId.equals(user.id)) return Api.ok(false);
++        discovery.remember(user.id, itemId, System.currentTimeMillis());
++        return Api.ok(true);
++    }
++
++    @Operation(summary="最近浏览的 40 件在售商品")
++    @GetMapping("/history")
++    public Api<List<Item>> history(@AuthenticationPrincipal Account user) {
++        return Api.ok(discovery.recent(user.id));
++    }
++
++    @Operation(summary="删除本人全部足迹，返回删除条数")
++    @DeleteMapping("/history")
++    public Api<Integer> clear(@AuthenticationPrincipal Account user) {
++        return Api.ok(discovery.clear(user.id));
++    }
++
++    @Operation(summary="按近 30 天足迹、收藏和已完成订单推荐最多 24 件商品")
++    @GetMapping("/recommendations")
++    public Api<List<Item>> picks(@AuthenticationPrincipal Account user) {
++        return Api.ok(discovery.picks(user.id, System.currentTimeMillis() - Duration.ofDays(30).toMillis()));
++    }
++}
+diff --git a/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java b/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java
+new file mode 100644
+index 0000000..84bf275
+--- /dev/null
++++ b/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java
+@@ -0,0 +1,40 @@
++package cn.campustrade.mapper;
++
++import cn.campustrade.model.Item;
++import org.apache.ibatis.annotations.*;
++import java.util.List;
++
++public interface DiscoveryMapper {
++    @Insert("""
++        INSERT INTO item_visit(user_id,item_id,visited_at) VALUES(#{user},#{item},#{now})
++        ON DUPLICATE KEY UPDATE visited_at=#{now}
++        """)
++    void remember(long user, long item, long now);
++
++    @Delete("DELETE FROM item_visit WHERE user_id=#{user}")
++    int clear(long user);
++
++    @Select("""
++        SELECT i.* FROM item_visit v JOIN item i ON i.id=v.item_id JOIN account a ON i.seller_id=a.id
++        WHERE v.user_id=#{user} AND i.status='ACTIVE' AND a.enabled=TRUE
++        ORDER BY v.visited_at DESC,v.item_id DESC LIMIT 40
++        """)
++    List<Item> recent(long user);
++
++    // 按品类累加信号。重复打开同一详情不会刷分。无信号时按销量和新品排序。
++    @Select("""
++        SELECT i.* FROM item i JOIN account a ON a.id=i.seller_id
++        LEFT JOIN (
++            SELECT p.category,SUM(s.points) AS score FROM (
++                SELECT item_id,1 AS points FROM item_visit WHERE user_id=#{user} AND visited_at>=#{since}
++                UNION ALL SELECT item_id,3 FROM favorite WHERE user_id=#{user}
++                UNION ALL SELECT item_id,5 FROM trade_order WHERE buyer_id=#{user} AND status='COMPLETED'
++            ) s JOIN item p ON p.id=s.item_id GROUP BY p.category
++        ) affinity ON affinity.category=i.category
++        LEFT JOIN item_visit v ON v.item_id=i.id AND v.user_id=#{user}
++        WHERE i.status='ACTIVE' AND i.stock>0 AND a.enabled=TRUE AND i.seller_id<>#{user}
++        ORDER BY COALESCE(affinity.score,0) DESC, CASE WHEN v.item_id IS NULL THEN 0 ELSE 1 END,
++                 i.sales DESC,i.id DESC LIMIT 24
++        """)
++    List<Item> picks(long user, long since);
++}
+diff --git a/src/main/java/cn/campustrade/mapper/InsightsMapper.java b/src/main/java/cn/campustrade/mapper/InsightsMapper.java
+new file mode 100644
+index 0000000..463af67
+--- /dev/null
++++ b/src/main/java/cn/campustrade/mapper/InsightsMapper.java
+@@ -0,0 +1,33 @@
++package cn.campustrade.mapper;
++
++import org.apache.ibatis.annotations.Select;
++import java.math.BigDecimal;
++import java.util.List;
++
++public interface InsightsMapper {
++    record Sales(int dayIndex, long orders, BigDecimal amount) {}
++    record Growth(int dayIndex, long registrations) {}
++    record CategoryCount(String category, long listings) {}
++
++    // 用距首日零点的毫秒差分组，规避 MySQL 与 H2 会话时区不同带来的跨日问题。
++    @Select("""
++        SELECT FLOOR((updated_at-#{start}) * 1.000000000 / 86400000) AS day_index, COUNT(*),SUM(total)
++        FROM trade_order WHERE status='COMPLETED' AND updated_at>=#{start} AND updated_at<#{end}
++        GROUP BY day_index
++        """)
++    List<Sales> sales(long start, long end);
++
++    @Select("""
++        SELECT FLOOR((created_at-#{start}) * 1.000000000 / 86400000) AS day_index, COUNT(*)
++        FROM account WHERE role_name='USER' AND created_at>=#{start} AND created_at<#{end}
++        GROUP BY day_index
++        """)
++    List<Growth> growth(long start, long end);
++
++    @Select("""
++        SELECT i.category, COUNT(*) FROM item i JOIN account a ON a.id=i.seller_id
++        WHERE i.status='ACTIVE' AND i.stock>0 AND a.enabled=TRUE
++        GROUP BY i.category ORDER BY COUNT(*) DESC,i.category
++        """)
++    List<CategoryCount> categories();
++}
+diff --git a/src/main/java/cn/campustrade/mapper/PromotionMapper.java b/src/main/java/cn/campustrade/mapper/PromotionMapper.java
+new file mode 100644
+index 0000000..5a4a2e6
+--- /dev/null
++++ b/src/main/java/cn/campustrade/mapper/PromotionMapper.java
+@@ -0,0 +1,73 @@
++package cn.campustrade.mapper;
++
++import cn.campustrade.model.Promotion;
++import com.baomidou.mybatisplus.core.mapper.BaseMapper;
++import org.apache.ibatis.annotations.*;
++import java.math.BigDecimal;
++import java.util.List;
++
++public interface PromotionMapper extends BaseMapper<Promotion> {
++    record Offer(long id, long itemId, String title, long sellerId, BigDecimal price, int stock,
++                 String kind, BigDecimal discount, BigDecimal minSpend, int remaining,
++                 long startsAt, long endsAt, boolean held, boolean used) {}
++
++    String VISIBLE = """
++            FROM promotion p JOIN item i ON i.id=p.item_id JOIN account a ON a.id=i.seller_id
++            LEFT JOIN promotion_holder h ON p.id=h.promotion_id AND h.buyer_id=#{buyer}
++            WHERE p.ends_at>#{now} AND i.status='ACTIVE' AND a.enabled=TRUE
++              AND (#{itemId} IS NULL OR p.item_id=#{itemId})
++              AND (#{mine}=FALSE OR h.buyer_id IS NOT NULL)
++            """;
++
++    @Select("SELECT COUNT(*) " + VISIBLE)
++    long countOffers(long buyer, Long itemId, boolean mine, long now);
++
++    @Select("""
++            SELECT p.id,p.item_id,i.title,i.seller_id,i.price,i.stock,p.kind,p.discount,p.min_spend,
++                   p.remaining,p.starts_at,p.ends_at,(h.buyer_id IS NOT NULL) AS held,
++                   (h.order_id IS NOT NULL) AS used
++            """ + VISIBLE + """
++            ORDER BY CASE WHEN h.buyer_id IS NOT NULL AND h.order_id IS NULL THEN 0 ELSE 1 END,
++                     p.ends_at,p.id LIMIT #{size} OFFSET #{offset}
++            """)
++    List<Offer> offers(long buyer, Long itemId, boolean mine, long now, int size, long offset);
++
++    @Select("SELECT COUNT(*) FROM promotion WHERE item_id=#{id} AND ends_at>#{now}")
++    int countLive(long id, long now);
++
++    @Select("SELECT * FROM promotion WHERE id=#{id} FOR UPDATE")
++    Promotion lock(long id);
++
++    @Update("""
++            UPDATE promotion SET remaining=remaining-1
++            WHERE id=#{id} AND remaining>0 AND starts_at<=#{now} AND ends_at>#{now}
++            """)
++    int take(long id, long now);
++
++    @Update("UPDATE promotion SET remaining=remaining+1 WHERE id=#{id} AND remaining<quota")
++    int release(long id);
++
++    @Select("SELECT COUNT(*) FROM promotion_holder WHERE promotion_id=#{id} AND buyer_id=#{buyer}")
++    int holds(long id, long buyer);
++
++    @Insert("INSERT INTO promotion_holder(promotion_id,buyer_id,order_id) VALUES(#{id},#{buyer},#{order})")
++    void hold(long id, long buyer, Long order);
++
++    @Update("""
++            UPDATE promotion_holder SET order_id=#{order}
++            WHERE promotion_id=#{id} AND buyer_id=#{buyer} AND order_id IS NULL
++            """)
++    int redeem(long id, long buyer, long order);
++
++    @Update("UPDATE promotion_holder SET order_id=NULL WHERE order_id=#{order}")
++    int restoreCoupon(long order);
++
++    @Delete("DELETE FROM promotion_holder WHERE order_id=#{order}")
++    int restoreFlash(long order);
++
++    @Insert("INSERT INTO order_promotion(order_id,promotion_id) VALUES(#{order},#{id})")
++    void bind(long order, long id);
++
++    @Select("SELECT promotion_id FROM order_promotion WHERE order_id=#{order}")
++    Long chosen(long order);
++}
+diff --git a/src/main/java/cn/campustrade/mapper/SupportMapper.java b/src/main/java/cn/campustrade/mapper/SupportMapper.java
+index 1119bd3..362375e 100644
+--- a/src/main/java/cn/campustrade/mapper/SupportMapper.java
++++ b/src/main/java/cn/campustrade/mapper/SupportMapper.java
+@@ -13,10 +13,13 @@ public interface SupportMapper {
+ 
+     @Select("""
+         <script>
+-        SELECT o.id,p.state,p.release_at,c.state AS service_state,(r.id IS NOT NULL) AS reviewed
++        SELECT o.id,p.state,p.release_at,c.state AS service_state,(r.id IS NOT NULL) AS reviewed,
++               promo.kind AS promotion_kind,promo.discount
+         FROM trade_order o LEFT JOIN payment p ON p.order_id=o.id
+         LEFT JOIN service_case c ON c.order_id=o.id
+         LEFT JOIN trade_review r ON r.order_id=o.id AND r.author_id=#{user}
++        LEFT JOIN order_promotion op ON op.order_id=o.id
++        LEFT JOIN promotion promo ON promo.id=op.promotion_id
+         WHERE o.id IN
+         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+           AND (o.buyer_id=#{user} OR o.seller_id=#{user})
+diff --git a/src/main/java/cn/campustrade/model/OrderInfo.java b/src/main/java/cn/campustrade/model/OrderInfo.java
+index 90d1b15..c0b804c 100644
+--- a/src/main/java/cn/campustrade/model/OrderInfo.java
++++ b/src/main/java/cn/campustrade/model/OrderInfo.java
+@@ -1,4 +1,5 @@
+ package cn.campustrade.model;
+ 
+ /** 列表只携带状态和当前人的评价标志，凭证与争议内容须另外鉴权。 */
+-public record OrderInfo(long orderId, String payment, Long releaseAt, String serviceState, boolean reviewed) {}
++public record OrderInfo(long orderId, String payment, Long releaseAt, String serviceState, boolean reviewed,
++                        String promotionKind, java.math.BigDecimal discount) {}
+diff --git a/src/main/java/cn/campustrade/model/Promotion.java b/src/main/java/cn/campustrade/model/Promotion.java
+new file mode 100644
+index 0000000..5877400
+--- /dev/null
++++ b/src/main/java/cn/campustrade/model/Promotion.java
+@@ -0,0 +1,18 @@
++package cn.campustrade.model;
++
++import com.baomidou.mybatisplus.annotation.*;
++import java.math.BigDecimal;
++
++@TableName("promotion")
++public class Promotion {
++    @TableId(type = IdType.AUTO)
++    public Long id;
++    public long itemId;
++    public String kind;
++    public BigDecimal discount;
++    public BigDecimal minSpend;
++    public int quota;
++    public int remaining;
++    public long startsAt;
++    public long endsAt;
++}
+diff --git a/src/main/java/cn/campustrade/order/OrderService.java b/src/main/java/cn/campustrade/order/OrderService.java
+index 1906f55..6914319 100644
+--- a/src/main/java/cn/campustrade/order/OrderService.java
++++ b/src/main/java/cn/campustrade/order/OrderService.java
+@@ -2,6 +2,7 @@ package cn.campustrade.order;
+ 
+ import cn.campustrade.catalog.MarketCache;
+ import cn.campustrade.wallet.WalletService;
++import cn.campustrade.promotion.PromotionService;
+ import cn.campustrade.common.*;
+ import cn.campustrade.config.OrderTiming;
+ import cn.campustrade.mapper.*;
+@@ -20,10 +21,13 @@ public class OrderService {
+     private final NoticeMapper notices;
+     private final MarketCache cache;
+     private final WalletService wallet;
++    private final PromotionService promotions;
+     private final long ttl;
+ 
+     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
+-                        NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet) {
++                        NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet,
++                        PromotionService promotions) {
++        this.promotions = promotions;
+         this.wallet = wallet;
+         this.users = users;
+         this.orders = orders;
+@@ -35,7 +39,12 @@ public class OrderService {
+ 
+     public record Checkout(@NotNull @Positive Long itemId, @Min(1) @Max(99) int quantity,
+                            @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal expectedPrice,
+-                           @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId) {}
++                           @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId,
++                           @Positive Long promotionId) {
++        public Checkout(Long itemId, int quantity, BigDecimal expectedPrice, String requestId) {
++            this(itemId, quantity, expectedPrice, requestId, null);
++        }
++    }
+ 
+     @Transactional
+     public TradeOrder place(long buyer, Checkout req) {
+@@ -46,7 +55,8 @@ public class OrderService {
+                 .eq("buyer_id", buyer).eq("request_id", req.requestId));
+         if (prior != null) {
+             if (!prior.itemId.equals(req.itemId) || prior.quantity != req.quantity
+-                    || prior.unitPrice.compareTo(req.expectedPrice) != 0) {
++                    || prior.unitPrice.compareTo(req.expectedPrice) != 0
++                    || !promotions.matches(prior.id, req.promotionId)) {
+                 throw Problem.conflict("相同请求号不能用于不同订单");
+             }
+             return prior;
+@@ -74,7 +84,9 @@ public class OrderService {
+         order.status = "PENDING";
+         order.createdAt = order.updatedAt = now;
+         order.expiresAt = now + ttl;
++        Promotion rule = promotions.apply(order, req.promotionId);
+         orders.insert(order);
++        promotions.bind(order, rule);
+         announce(order, "已下单，等待卖家接单");
+         cache.evictOnCommit(item.id);
+         return order;
+@@ -108,6 +120,7 @@ public class OrderService {
+         String message = switch (target) {
+             case "CANCELLED", "EXPIRED" -> {
+                 if (items.release(order.itemId, order.quantity, now) != 1) throw Problem.missing();
++                promotions.restore(order.id);
+                 yield "EXPIRED".equals(target) ? "已超时，库存已释放" : "已取消，库存已释放";
+             }
+             case "COMPLETED" -> {
+diff --git a/src/main/java/cn/campustrade/order/TradeController.java b/src/main/java/cn/campustrade/order/TradeController.java
+index 05c5850..48456d6 100644
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -48,6 +48,8 @@ public class TradeController {
+         this.notices = notices;
+     }
+ 
++    @Operation(summary="预订商品，可选用一场秒杀或一张已领优惠券",
++            description="expectedPrice 是商品原单价，promotionId 可省略。折后总额由服务端计算。重试使用相同请求号，改数量或活动需换号。")
+     @PostMapping("/orders")
+     public Api<TradeOrder> create(@AuthenticationPrincipal Account user,
+                                   @Valid @RequestBody OrderService.Checkout request) {
+diff --git a/src/main/java/cn/campustrade/promotion/PromotionController.java b/src/main/java/cn/campustrade/promotion/PromotionController.java
+new file mode 100644
+index 0000000..6de5732
+--- /dev/null
++++ b/src/main/java/cn/campustrade/promotion/PromotionController.java
+@@ -0,0 +1,43 @@
++package cn.campustrade.promotion;
++
++import cn.campustrade.common.Api;
++import cn.campustrade.mapper.PromotionMapper.Offer;
++import cn.campustrade.model.*;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import jakarta.validation.Valid;
++import org.springframework.security.core.annotation.AuthenticationPrincipal;
++import org.springframework.web.bind.annotation.*;
++
++@RestController
++@RequestMapping("/api/promotions")
++@Tag(name="商品优惠")
++public class PromotionController {
++    private final PromotionService service;
++
++    public PromotionController(PromotionService service) {
++        this.service = service;
++    }
++
++    @Operation(summary="卖家为自己的商品设置优惠券或限时秒杀", description="时间为毫秒时间戳，startsAt=0 表示立即开始。优惠金额按整单扣一次。")
++    @PostMapping
++    public Api<Promotion> create(@AuthenticationPrincipal Account user,
++                                 @Valid @RequestBody PromotionService.Create form) {
++        return Api.ok(service.create(user.id, form));
++    }
++
++    @Operation(summary="查看未结束的活动，可按商品或个人领取状态筛选")
++    @GetMapping
++    public Api<Api.Page<Offer>> offers(@AuthenticationPrincipal Account user,
++            @RequestParam(required=false) Long itemId, @RequestParam(defaultValue="false") boolean mine,
++            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="12") int size) {
++        return Api.ok(service.list(user.id, itemId, mine, page, size));
++    }
++
++    @Operation(summary="领取单品券，重复领取同一张券不会多扣名额")
++    @PutMapping("/{id}/claim")
++    public Api<Boolean> claim(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        service.claim(user.id, id);
++        return Api.ok(true);
++    }
++}
+diff --git a/src/main/java/cn/campustrade/promotion/PromotionService.java b/src/main/java/cn/campustrade/promotion/PromotionService.java
+new file mode 100644
+index 0000000..f2464b1
+--- /dev/null
++++ b/src/main/java/cn/campustrade/promotion/PromotionService.java
+@@ -0,0 +1,129 @@
++package cn.campustrade.promotion;
++
++import cn.campustrade.common.*;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import jakarta.validation.constraints.*;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.*;
++import java.math.BigDecimal;
++import java.time.Duration;
++import java.util.Objects;
++
++@Service
++public class PromotionService {
++    public enum Kind { COUPON, FLASH }
++
++    // 使用固定减免额，商品改价也不会改变承诺的减免，若低于门槛则拒绝核销。
++    public record Create(@Positive long itemId, @NotNull Kind kind,
++                         @NotNull @Positive @Digits(integer=7, fraction=2) BigDecimal discount,
++                         @NotNull @PositiveOrZero @Digits(integer=7, fraction=2) BigDecimal minSpend,
++                         @Min(1) @Max(999) int quota, @PositiveOrZero long startsAt,
++                         @Positive long endsAt) {}
++
++    private final PromotionMapper mapper;
++    private final ItemMapper items;
++    private final AccountMapper users;
++
++    public PromotionService(PromotionMapper mapper, ItemMapper items, AccountMapper users) {
++        this.mapper = mapper;
++        this.items = items;
++        this.users = users;
++    }
++
++    @Transactional
++    public Promotion create(long seller, Create form) {
++        Item item = items.lock(form.itemId);
++        if (item == null) throw Problem.missing();
++        if (item.sellerId != seller) throw Problem.denied();
++        if (!"ACTIVE".equals(item.status) || item.stock == 0) throw Problem.conflict("请先上架并补足库存");
++        long now = System.currentTimeMillis();
++        long start = Math.max(form.startsAt, now);
++        if (form.endsAt <= start || form.endsAt > now + Duration.ofDays(30).toMillis())
++            throw Problem.bad("结束时间须晚于开始时间，并在未来 30 天内");
++        if (form.discount.compareTo(item.price) >= 0) throw Problem.bad("优惠额须小于单价");
++        if (form.kind == Kind.FLASH && (form.minSpend.signum() != 0 || form.quota > item.stock))
++            throw Problem.bad("秒杀不设门槛，名额不能超过当前库存");
++        if (form.minSpend.compareTo(item.price.multiply(BigDecimal.valueOf(Math.min(item.stock, 99)))) > 0)
++            throw Problem.bad("当前库存无法达到使用门槛");
++        if (mapper.countLive(item.id, now) >= 5) throw Problem.conflict("一件商品最多同时安排五场活动");
++        Promotion p = new Promotion();
++        p.itemId = item.id;
++        p.kind = form.kind.name();
++        p.discount = form.discount;
++        p.minSpend = form.minSpend;
++        p.remaining = p.quota = form.quota;
++        p.startsAt = start;
++        p.endsAt = form.endsAt;
++        mapper.insert(p);
++        return p;
++    }
++
++    public Api.Page<PromotionMapper.Offer> list(long buyer, Long itemId, boolean mine, int page, int size) {
++        long now = System.currentTimeMillis();
++        return Api.page(page, size, () -> mapper.countOffers(buyer, itemId, mine, now),
++                ignored -> mapper.offers(buyer, itemId, mine, now, size, (long) (page - 1) * size));
++    }
++
++    @Transactional
++    public void claim(long buyer, long id) {
++        // 和下单遵循相同锁顺序，防止重复领取或跨商品抢占。
++        if (!users.lockBuyer(buyer).enabled) throw Problem.denied();
++        Promotion rule = mapper.selectById(id);
++        if (rule == null) throw Problem.missing();
++        Item item = items.lock(rule.itemId);
++        if (item.sellerId == buyer) throw Problem.bad("不能领自己的优惠券");
++        if (!"ACTIVE".equals(item.status) || !users.selectById(item.sellerId).enabled || item.stock == 0)
++            throw Problem.conflict("商品暂不可购买");
++        Promotion p = mapper.lock(id);
++        if (!"COUPON".equals(p.kind)) throw Problem.bad("秒杀无需领券");
++        if (mapper.holds(id, buyer) > 0) return;
++        if (mapper.take(id, System.currentTimeMillis()) != 1) throw Problem.conflict("不在领券时间或已领完");
++        mapper.hold(id, buyer, null);
++    }
++
++    public boolean matches(long order, Long requested) {
++        return Objects.equals(mapper.chosen(order), requested);
++    }
++
++    /** 由下单事务调用。任何一步失败都会回滚库存、活动名额和订单。 */
++    @Transactional(propagation = Propagation.MANDATORY)
++    public Promotion apply(TradeOrder order, Long id) {
++        if (id == null) return null;
++        Promotion p = mapper.lock(id);
++        long now = System.currentTimeMillis();
++        if (p == null || p.itemId != order.itemId) throw Problem.bad("该活动不适用于此商品");
++        if (now < p.startsAt || now >= p.endsAt) throw Problem.conflict("活动尚未开始或已经结束");
++        if (order.total.compareTo(p.minSpend) < 0 || order.total.compareTo(p.discount) <= 0)
++            throw Problem.conflict("未满足优惠门槛或折后价无效");
++        if ("FLASH".equals(p.kind)) {
++            if (order.quantity != 1) throw Problem.bad("每人每场限抢一件");
++            if (mapper.holds(id, order.buyerId) > 0 || mapper.take(id, now) != 1)
++                throw Problem.conflict("名额已抢完或已参加过本场");
++        }
++        order.total = order.total.subtract(p.discount);
++        return p;
++    }
++
++    @Transactional(propagation = Propagation.MANDATORY)
++    public void bind(TradeOrder order, Promotion rule) {
++        if (rule == null) return;
++        long id = rule.id;
++        if ("FLASH".equals(rule.kind)) {
++            mapper.hold(id, order.buyerId, order.id);
++        } else if (mapper.redeem(id, order.buyerId, order.id) != 1) {
++            throw Problem.conflict("请先领取优惠券，已使用的券不能重复抵扣");
++        }
++        mapper.bind(order.id, id);
++    }
++
++    @Transactional(propagation = Propagation.MANDATORY)
++    public void restore(long order) {
++        Long id = mapper.chosen(order);
++        if (id == null) return;
++        boolean flash = "FLASH".equals(mapper.lock(id).kind);
++        int changed = flash ? mapper.restoreFlash(order) : mapper.restoreCoupon(order);
++        if (changed != 1 || (flash && mapper.release(id) != 1))
++            throw Problem.conflict("优惠回退失败，请稍后再试");
++    }
++}
+diff --git a/src/main/resources/schema.sql b/src/main/resources/schema.sql
+index e2330ab..dd83a4f 100644
+--- a/src/main/resources/schema.sql
++++ b/src/main/resources/schema.sql
+@@ -238,3 +238,49 @@ CREATE TABLE IF NOT EXISTS item_report (
+   INDEX idx_report_queue (state, id),
+   INDEX idx_report_user (reporter_id, id)
+ );
++
++-- 一个用户对同一件商品只保留最近一次访问。删除足迹不影响收藏和交易。
++CREATE TABLE IF NOT EXISTS item_visit (
++  user_id BIGINT NOT NULL,
++  item_id BIGINT NOT NULL,
++  visited_at BIGINT NOT NULL,
++  PRIMARY KEY (user_id, item_id),
++  FOREIGN KEY (user_id) REFERENCES account(id),
++  FOREIGN KEY (item_id) REFERENCES item(id),
++  INDEX idx_visit_recent (user_id, visited_at)
++);
++
++-- 活动规则发布后不可变。优惠券在领取时占名额，秒杀在下单时占名额。
++CREATE TABLE IF NOT EXISTS promotion (
++  id BIGINT AUTO_INCREMENT PRIMARY KEY,
++  item_id BIGINT NOT NULL,
++  kind VARCHAR(10) NOT NULL CHECK (kind IN ('COUPON','FLASH')),
++  discount DECIMAL(10,2) NOT NULL CHECK (discount > 0),
++  min_spend DECIMAL(10,2) NOT NULL CHECK (min_spend >= 0),
++  quota INT NOT NULL,
++  remaining INT NOT NULL,
++  CHECK (remaining >= 0 AND remaining <= quota),
++  starts_at BIGINT NOT NULL,
++  ends_at BIGINT NOT NULL,
++  FOREIGN KEY (item_id) REFERENCES item(id),
++  INDEX idx_promo_item (item_id, ends_at),
++  INDEX idx_promo_end (ends_at)
++);
++
++CREATE TABLE IF NOT EXISTS promotion_holder (
++  promotion_id BIGINT NOT NULL,
++  buyer_id BIGINT NOT NULL,
++  order_id BIGINT UNIQUE,
++  PRIMARY KEY (promotion_id, buyer_id),
++  FOREIGN KEY (promotion_id) REFERENCES promotion(id),
++  FOREIGN KEY (buyer_id) REFERENCES account(id),
++  FOREIGN KEY (order_id) REFERENCES trade_order(id)
++);
++
++-- 即使取消后归还资格，重试也需要知道原请求选了哪个活动。
++CREATE TABLE IF NOT EXISTS order_promotion (
++  order_id BIGINT PRIMARY KEY,
++  promotion_id BIGINT NOT NULL,
++  FOREIGN KEY (order_id) REFERENCES trade_order(id),
++  FOREIGN KEY (promotion_id) REFERENCES promotion(id)
++);
+diff --git a/src/test/java/cn/campustrade/PhaseThreeIntegrationTest.java b/src/test/java/cn/campustrade/PhaseThreeIntegrationTest.java
+new file mode 100644
+index 0000000..a06ea77
+--- /dev/null
++++ b/src/test/java/cn/campustrade/PhaseThreeIntegrationTest.java
+@@ -0,0 +1,258 @@
++package cn.campustrade;
++
++import cn.campustrade.catalog.CatalogService;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import cn.campustrade.order.OrderService;
++import com.fasterxml.jackson.databind.*;
++import org.junit.jupiter.api.*;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
++import org.springframework.boot.test.context.SpringBootTest;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
++
++import java.math.BigDecimal;
++import java.util.*;
++import java.util.concurrent.*;
++import static cn.campustrade.catalog.CatalogService.*;
++import static org.junit.jupiter.api.Assertions.*;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++@SpringBootTest(properties = {
++        "spring.datasource.url=jdbc:h2:mem:phase_three;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
++        "spring.profiles.active=local", "trade.scan-ms=600000", "logging.level.root=WARN"})
++@AutoConfigureMockMvc
++@TestInstance(TestInstance.Lifecycle.PER_CLASS)
++class PhaseThreeIntegrationTest {
++    @Autowired MockMvc mvc;
++    @Autowired ObjectMapper json;
++    @Autowired CatalogService catalog;
++    @Autowired OrderService orders;
++    @Autowired JdbcTemplate jdbc;
++    @Autowired ItemMapper items;
++
++    @Autowired cn.campustrade.auth.AccountService accounts;
++    String buyer, seller, admin, other;
++    long buyerId, sellerId;
++    Item item;
++
++    private JsonNode request(String auth, MockHttpServletRequestBuilder req, int expected) throws Exception {
++        if (auth != null) req.header("Authorization", auth);
++        var res = mvc.perform(req).andExpect(status().is(expected)).andReturn().getResponse();
++        return json.readTree(res.getContentAsByteArray()).path("data");
++    }
++
++    private MockHttpServletRequestBuilder body(MockHttpServletRequestBuilder req, Object data) throws Exception {
++        return req.contentType("application/json").content(json.writeValueAsBytes(data));
++    }
++
++    private JsonNode login(String name) throws Exception {
++        return request(null, body(post("/api/auth/login"), Map.of("username", name, "password", "Campus@123")), 200);
++    }
++
++
++    @BeforeAll void commonUsers() throws Exception {
++        admin = "Bearer " + login("admin").path("token").asText();
++        other = "Bearer " + login("buyer").path("token").asText();
++    }
++
++    private JsonNode createUser() throws Exception {
++        String name = "u" + UUID.randomUUID().toString().substring(0, 8);
++        accounts.create(name, "Campus@123", name, "东校区", "USER");
++        return login(name);
++    }
++
++    @BeforeEach void publish() throws Exception {
++        var b = createUser();
++        var s = createUser();
++        buyerId = b.at("/user/id").asLong();
++        sellerId = s.at("/user/id").asLong();
++        buyer = "Bearer " + b.path("token").asText();
++        seller = "Bearer " + s.path("token").asText();
++        item = catalog.save(sellerId, null, new Form("台灯", "磨砂", Category.LIFE, Quality.GOOD,
++                "书店", "0", new BigDecimal("29.90"), 2, null, null));
++    }
++
++    private void fund(String amount, int expected) throws Exception {
++        request(buyer, body(post("/api/wallet/top-ups"),
++                Map.of("amount", new BigDecimal(amount), "requestId", "deposit_01")), expected);
++    }
++
++    private List<Integer> race(Callable<Integer> a, Callable<Integer> b) throws Exception {
++        var pool = Executors.newFixedThreadPool(2);
++        var gate = new CyclicBarrier(2);
++        try {
++            var x = pool.submit(() -> { gate.await(5, TimeUnit.SECONDS); return a.call(); });
++            var y = pool.submit(() -> { gate.await(5, TimeUnit.SECONDS); return b.call(); });
++            var results = new ArrayList<>(List.of(x.get(10, TimeUnit.SECONDS), y.get(10, TimeUnit.SECONDS)));
++            Collections.sort(results);
++            return results;
++        } finally {
++            pool.shutdownNow();
++        }
++    }
++
++    private int statusOf(String auth, MockHttpServletRequestBuilder req) throws Exception {
++        return mvc.perform(req.header("Authorization", auth)).andReturn().getResponse().getStatus();
++    }
++
++    private Map<String,Object> rule(String type, int quota, int threshold) {
++        return new HashMap<>(Map.of("kind", type, "itemId", item.id, "discount", 5, "minSpend", threshold,
++                "quota", quota, "startsAt", 0, "endsAt", System.currentTimeMillis() + 600_000));
++    }
++
++    private long offer(String type, int quota, int threshold) throws Exception {
++        return request(seller, body(post("/api/promotions"), rule(type, quota, threshold)), 200).get("id").asLong();
++    }
++
++    private MockHttpServletRequestBuilder buy(long promo, int qty, String code) throws Exception {
++        return body(post("/api/orders"), Map.of("itemId", item.id, "quantity", qty,
++                "expectedPrice", item.price, "requestId", code, "promotionId", promo));
++    }
++
++    private int remaining(long id) {
++        return jdbc.queryForObject("SELECT remaining FROM promotion WHERE id=?", Integer.class, id);
++    }
++
++    @Test void historyIsPrivateAndChangesPicks() throws Exception {
++        String path = "/api/me/history";
++        request(null, get(path), 401);
++        request(buyer, put(path + "/" + item.id), 200);
++        request(buyer, put(path + "/" + item.id), 200);
++        assertEquals(1, request(buyer, get(path), 200).size());
++        assertEquals(0, request(seller, get(path), 200).size());
++        var picks = request(buyer, get("/api/me/recommendations"), 200);
++        assertEquals("LIFE", picks.get(0).get("category").asText());
++        assertNotEquals(item.id.longValue(), picks.get(0).get("id").asLong());
++        assertEquals(1, request(buyer, delete(path), 200).asInt());
++        assertTrue(request(buyer, get(path), 200).isEmpty());
++        for (var row : request(seller, get("/api/me/recommendations"), 200))
++            assertNotEquals(sellerId, row.get("sellerId").asLong());
++    }
++
++    @Test void onlySellerAndValidRules() throws Exception {
++        request(buyer, body(post("/api/promotions"), rule("COUPON", 1, 0)), 403);
++        request(seller, body(post("/api/promotions"), rule("FLASH", 3, 0)), 400);
++        request(seller, body(post("/api/promotions"), rule("FLASH", 1, 2)), 400);
++        var future = rule("FLASH", 1, 0);
++        future.put("startsAt", System.currentTimeMillis() + 300_000);
++        var id = request(seller, body(post("/api/promotions"), future), 200).get("id").asLong();
++        request(buyer, buy(id, 1, "too_soon"), 409);
++        request(buyer, put("/api/promotions/" + id + "/claim"), 400);
++        assertEquals(2, items.selectById(item.id).stock);
++        assertEquals(1, remaining(id));
++    }
++
++    @Test void claimRaceAndHolderIsolation() throws Exception {
++        long id = offer("COUPON", 1, 0);
++        String path = "/api/promotions/" + id + "/claim";
++        request(seller, put(path), 400);
++        assertEquals(List.of(200,409), race(() -> statusOf(buyer, put(path)), () -> statusOf(other, put(path))));
++        assertEquals(0, remaining(id));
++        String list = "/api/promotions?mine=true&itemId=" + item.id;
++        boolean won = request(buyer, get(list), 200).get("total").asInt() == 1;
++        request(won ? buyer : other, put(path), 200);
++        request(won ? other : buyer, buy(id, 1, "not_mine"), 409);
++        assertEquals(2, items.selectById(item.id).stock);
++    }
++
++    @Test void oneRedemptionAndRestoreOnlyToOriginalBuyer() throws Exception {
++        long id = offer("COUPON", 1, 20);
++        request(buyer, put("/api/promotions/" + id + "/claim"), 200);
++        var order = request(buyer, buy(id, 1, "coupon_1"), 200);
++        long oid = order.get("id").asLong();
++        assertEquals(24.90, order.get("total").asDouble(), .001);
++        assertEquals(oid, request(buyer, buy(id, 1, "coupon_1"), 200).get("id").asLong());
++        request(buyer, buy(id, 1, "coupon_2"), 409);
++        request(buyer, body(post("/api/orders"), Map.of("itemId", item.id, "quantity", 1,
++                "expectedPrice", item.price, "requestId", "coupon_1")), 409);
++        assertEquals(1, items.selectById(item.id).stock);
++        orders.expire(oid, order.get("expiresAt").asLong());
++        assertEquals(0, remaining(id));
++        request(buyer, buy(id, 1, "coupon_2"), 200);
++        assertEquals(1, items.selectById(item.id).stock);
++    }
++
++    @Test void thresholdAndDeadlineRollback() throws Exception {
++        long id = offer("COUPON", 1, 40);
++        request(buyer, put("/api/promotions/" + id + "/claim"), 200);
++        request(buyer, buy(id, 1, "too_small"), 409);
++        jdbc.update("UPDATE promotion SET ends_at=1 WHERE id=?", id);
++        request(buyer, buy(id, 2, "too_late"), 409);
++        assertEquals(2, items.selectById(item.id).stock);
++    }
++
++    @Test void oneFlashPlaceForTwoBuyersAndOneRestock() throws Exception {
++        long id = offer("FLASH", 1, 0);
++        request(buyer, buy(id, 2, "two_units"), 400);
++        assertEquals(List.of(200,409), race(() -> statusOf(buyer, buy(id,1,"one_unit")),
++                () -> statusOf(other, buy(id,1,"one_unit"))));
++        assertEquals(0, remaining(id));
++        assertEquals(1, items.selectById(item.id).stock);
++        long oid = jdbc.queryForObject("SELECT order_id FROM order_promotion WHERE promotion_id=?", Long.class, id);
++        String cancel = "/api/orders/" + oid + "/CANCEL";
++        assertEquals(List.of(200,409), race(() -> statusOf(seller, post(cancel)), () -> statusOf(seller, post(cancel))));
++        assertEquals(1, remaining(id));
++        assertEquals(2, items.selectById(item.id).stock);
++        request(buyer, buy(id, 1, "try_again"), 200);
++    }
++
++    @Test void regularAndFlashShareLastItem() throws Exception {
++        long id = offer("FLASH", 1, 0);
++        request(buyer, body(post("/api/orders"), Map.of("itemId", item.id, "quantity", 1,
++                "expectedPrice", item.price, "requestId", "reserving")), 200);
++        var regular = body(post("/api/orders"), Map.of("itemId", item.id, "quantity", 1,
++                "expectedPrice", item.price, "requestId", "ordinary"));
++        var result = race(() -> statusOf(buyer, regular), () -> statusOf(other, buy(id,1,"sale_last")));
++        assertEquals(List.of(200,409), result);
++        assertEquals(0, items.selectById(item.id).stock);
++        int uses = jdbc.queryForObject("SELECT COUNT(*) FROM order_promotion WHERE promotion_id=?", Integer.class, id);
++        assertEquals(1, remaining(id) + uses);
++    }
++
++    @Test void onePerPersonAndDiscountedPayment() throws Exception {
++        long id = offer("FLASH", 2, 0);
++        long oid = request(buyer, buy(id,1,"flash_001"),200).get("id").asLong();
++        request(buyer, buy(id,1,"flash_002"),409);
++        assertEquals(1, remaining(id));
++        request(seller, post("/api/orders/" + oid + "/ACCEPT"), 200);
++        fund("25", 200);
++        request(buyer, post("/api/wallet/payments/" + oid), 200);
++        assertEquals(.10, request(buyer, get("/api/wallet"), 200).get("balance").asDouble(), .001);
++        assertEquals("FLASH", request(buyer, get("/api/orders"), 200).at("/rows/0/info/promotionKind").asText());
++    }
++
++    @Test void couponDoesNotApplyToAnotherItemOrClientSuppliedDiscount() throws Exception {
++        long id = offer("COUPON", 1, 0);
++        request(buyer, put("/api/promotions/" + id + "/claim"), 200);
++        Item second = catalog.save(sellerId, null, new Form("镜子", "磨砂", Category.LIFE, Quality.GOOD,
++                "书店", "0", item.price, 1, null, null));
++        var data = new HashMap<String,Object>(Map.of("itemId", second.id, "quantity", 1,
++                "expectedPrice", item.price, "requestId", "bad_coupon", "promotionId", id));
++        request(buyer, body(post("/api/orders"), data), 400);
++        assertEquals(1, items.selectById(second.id).stock);
++        data.put("itemId", item.id);
++        data.put("discount", 28);
++        request(buyer, body(post("/api/orders"), data), 400);
++        assertEquals(2, items.selectById(item.id).stock);
++    }
++
++    @Test void dashboardHasSevenDaysAndOnlyCompletedSales() throws Exception {
++        String path = "/api/admin/insights";
++        request(buyer, get(path), 403);
++        var before = request(admin, get(path), 200);
++        assertEquals(7, before.path("days").size());
++        assertFalse(before.path("categories").isEmpty());
++        long id = offer("FLASH", 1, 0);
++        long oid = request(buyer, buy(id,1,"flash_003"),200).get("id").asLong();
++        request(seller, post("/api/orders/" + oid + "/ACCEPT"), 200);
++        assertEquals(before, request(admin, get(path), 200));
++        request(buyer, post("/api/orders/" + oid + "/COMPLETE"), 200);
++        var after = request(admin, get(path), 200);
++        assertEquals(24.9, after.at("/days/6/amount").asDouble() - before.at("/days/6/amount").asDouble(), .001);
++        assertTrue(after.at("/days/6/registrations").asInt() >= 2);
++    }
++}
+diff --git a/src/test/java/cn/campustrade/order/OrderListTest.java b/src/test/java/cn/campustrade/order/OrderListTest.java
+index 0e18f56..af8cbe2 100644
+--- a/src/test/java/cn/campustrade/order/OrderListTest.java
++++ b/src/test/java/cn/campustrade/order/OrderListTest.java
+@@ -17,7 +17,7 @@ import static org.mockito.Mockito.*;
+ class OrderListTest {
+     private final TradeOrderMapper orders = mock(TradeOrderMapper.class);
+     private final OrderService service = new OrderService(null, orders, null, null, null,
+-            new OrderTiming(30, 30000), null);
++            new OrderTiming(30, 30000), null, null);
+ 
+     @ParameterizedTest(name = "用户 {0}，查看卖单 {1}")
+     @CsvSource({"42, false, buyer_id", "42, true, seller_id", ", false, "})
+diff --git a/web/src/Board.vue b/web/src/Board.vue
+index f2b86a1..c655a3b 100644
+--- a/web/src/Board.vue
++++ b/web/src/Board.vue
+@@ -18,6 +18,7 @@ import Cover from './Cover.vue'
+ import Modal from './Modal.vue'
+ import MeetingPanel from './MeetingPanel.vue'
+ import OrderTools from './OrderTools.vue'
++import Insights from './Insights.vue'
+ import Reports from './Reports.vue'
+ import SupportQueue from './SupportQueue.vue'
+ 
+@@ -25,7 +26,7 @@ const { view, refresh } = defineProps<{ view: string; refresh: number }>()
+ const emit = defineEmits<{ changed: []; chat: [number]; wallet: [] }>()
+ const admin = view === 'admin'
+ const tabs = admin
+-  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核']
++  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板']
+   : ['我买到的', '我卖出的']
+ const tab = ref(0)
+ const orders = ref<Order[]>([])
+@@ -95,7 +96,7 @@ watch(
+ onMounted(() => load())
+ </script>
+ <template>
+-  <div class="row tabs section" v-if="view !== 'notices'">
++  <div class="row tabs section" :class="{ 'admin-tabs': admin }" v-if="view !== 'notices'">
+     <button
+       v-for="(name, i) in tabs"
+       :class="{ active: i === tab }"
+@@ -116,6 +117,7 @@ onMounted(() => load())
+   <Market v-if="admin && tab === 1" :key="refresh" mode="admin" />
+   <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
+   <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
++  <Insights v-else-if="admin && tab === 5" :key="refresh" />
+   <template v-else>
+     <div class="empty" v-if="loading || !total">
+       <Inbox />{{ loading ? '加载中…' : '这里还没有记录' }}
+@@ -165,6 +167,11 @@ onMounted(() => load())
+             }}</small
+           >
+           <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
++          <span class="current" v-if="o.info?.discount"
++            >{{ o.info.promotionKind === 'FLASH' ? '限时秒杀' : '单品券' }} · 已减 ¥{{
++              money(o.info.discount)
++            }}</span
++          >
+           <small
+             >{{ o.meeting ? '原定地点' : '面交' }} · {{ o.location }}
+             {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
+@@ -228,3 +235,16 @@ onMounted(() => load())
+     </div>
+   </Modal>
+ </template>
++
++<style scoped>
++@media (max-width: 640px) {
++  .admin-tabs {
++    display: grid;
++    grid-template-columns: repeat(3, minmax(0, 1fr));
++    gap: 6px;
++    background: white;
++    border-radius: 14px;
++    padding: 6px;
++  }
++}
++</style>
+diff --git a/web/src/Insights.vue b/web/src/Insights.vue
+new file mode 100644
+index 0000000..8798c8f
+--- /dev/null
++++ b/web/src/Insights.vue
+@@ -0,0 +1,164 @@
++<script setup lang="ts">
++import { ref, onMounted, computed } from 'vue'
++import { api, categories, money } from './api'
++import { ChartNoAxesCombined, Users, PackageCheck } from 'lucide-vue-next'
++
++type Metric = 'amount' | 'registrations' | 'orders'
++interface Dashboard {
++  days: ({ date: string } & Record<Metric, number>)[]
++  categories: { category: string; listings: number }[]
++}
++const data = ref<Dashboard>()
++const metrics = {
++  amount: ['成交金额', ChartNoAxesCombined],
++  orders: ['成交订单', PackageCheck],
++  registrations: ['新增用户', Users],
++} as const
++const selected = ref<Metric>('amount')
++const maximum = computed(() =>
++  Math.max(1, ...(data.value?.days ?? []).map((d) => d[selected.value])),
++)
++const listings = computed(() => data.value?.categories.reduce((sum, d) => sum + d.listings, 0) ?? 0)
++function format(key: Metric, n: number) {
++  return key === 'amount' ? '¥' + money(n) : money(n)
++}
++function sum(key: Metric) {
++  return data.value?.days.reduce((sum, d) => sum + d[key], 0) ?? 0
++}
++const failed = ref(false)
++async function load() {
++  failed.value = false
++  try {
++    data.value = await api<Dashboard>('/admin/insights')
++  } catch {
++    failed.value = true
++  }
++}
++onMounted(load)
++</script>
++<template>
++  <section class="stack" v-if="data">
++    <div class="row between">
++      <h2>最近 7 天</h2>
++      <span class="muted">{{ data.days[0].date }} 至 {{ data.days[6].date }} · 北京时间</span>
++    </div>
++    <div class="metrics">
++      <button
++        v-for="([label, icon], key) in metrics"
++        :key="key"
++        :aria-pressed="selected === key"
++        @click="selected = key"
++      >
++        <span class="row"><component :is="icon" />{{ label }}</span>
++        <strong>{{ format(key, sum(key)) }}</strong>
++      </button>
++    </div>
++    <div class="charts">
++      <section class="stack chart">
++        <h3>{{ metrics[selected][0] }}趋势</h3>
++        <div v-for="d in data.days" :key="d.date" class="bar">
++          <span>{{ d.date.slice(5).replace('-', '/') }}</span>
++          <div><i :style="{ width: (100 * d[selected]) / maximum + '%' }" /></div>
++          <b>{{ format(selected, d[selected]) }}</b>
++        </div>
++      </section>
++      <section class="stack chart">
++        <h3>在售商品分类 · {{ listings }} 款</h3>
++        <div v-for="c in data.categories" :key="c.category" class="bar kind">
++          <span>{{ categories[c.category] }}</span>
++          <div><i :style="{ width: (100 * c.listings) / listings + '%' }" /></div>
++          <b>{{ c.listings }}</b>
++        </div>
++        <p v-if="!listings" class="muted">目前没有可购买的商品。</p>
++      </section>
++    </div>
++    <small
++      >按确认收货当天的折后订单金额统计，包含线下面交，不扣除后续退款。新增用户只计普通账号。分类统计当前有库存的在售商品款数。</small
++    >
++  </section>
++  <div v-else class="empty">
++    <button v-if="failed" class="link" @click="load">重新读取看板</button
++    ><template v-else>正在汇总数据…</template>
++  </div>
++</template>
++<style scoped>
++.metrics,
++.charts {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 14px;
++}
++.metrics button,
++.chart {
++  border-radius: 16px;
++  background: white;
++  padding: 22px;
++  border: 1px solid var(--border);
++}
++.metrics button {
++  flex-direction: column;
++  align-items: flex-start;
++}
++.metrics button[aria-pressed='true'] {
++  background: var(--blue);
++  color: white;
++}
++.metrics strong {
++  font-size: clamp(17px, 2.4vw, 28px);
++  overflow-wrap: anywhere;
++  max-width: 100%;
++}
++.charts {
++  grid-template-columns: 1.35fr 1fr;
++}
++.chart {
++  align-content: start;
++}
++.bar {
++  display: grid;
++  grid-template-columns: 56px 1fr minmax(58px, auto);
++  gap: 8px;
++  align-items: center;
++  font-variant-numeric: tabular-nums;
++  font-size: 14px;
++}
++.bar b {
++  text-align: right;
++}
++.bar div,
++.bar i {
++  height: 10px;
++  border-radius: 8px;
++  background: var(--light);
++  display: block;
++}
++.bar i {
++  background: var(--blue);
++}
++.kind i {
++  background: #148570;
++}
++.kind {
++  grid-template-columns: 66px 1fr 40px;
++}
++@media (max-width: 760px) {
++  .charts {
++    grid-template-columns: 100%;
++  }
++  .metrics {
++    gap: 5px;
++  }
++  .metrics button {
++    padding: 12px 7px;
++  }
++  .metrics span {
++    font-size: 13px;
++  }
++  .metrics svg {
++    display: none;
++  }
++  .chart {
++    padding: 16px;
++  }
++}
++</style>
+diff --git a/web/src/Market.vue b/web/src/Market.vue
+index 761e41f..3ff91b3 100644
+--- a/web/src/Market.vue
++++ b/web/src/Market.vue
+@@ -1,7 +1,11 @@
+ <script setup lang="ts">
+-import { ref, reactive, onMounted } from 'vue'
++import { ref, reactive, onMounted, computed } from 'vue'
+ import {
+   Heart,
++  History,
++  Sparkles,
++  Ticket,
++  Store,
+   MessageCircle,
+   LayoutGrid,
+   MonitorSmartphone,
+@@ -26,9 +30,12 @@ import {
+   toast,
+   message,
+   user,
++  type Offer,
+   type Item,
+   type Page,
+ } from './api'
++import Offers from './Offers.vue'
++import OfferEditor from './OfferEditor.vue'
+ import Cover from './Cover.vue'
+ import Carousel from './Carousel.vue'
+ import Modal from './Modal.vue'
+@@ -70,6 +77,58 @@ const browsing = mode === 'market' || mode === 'favorites'
+ const saved = ref(false)
+ const saving = ref(false)
+ const edit = ref<Item>()
++const promoting = ref<Item>()
++const feeds = {
++  market: ['逛市集', Store],
++  recommendations: ['猜你喜欢', Sparkles],
++  history: ['浏览足迹', History],
++  deals: ['领券秒杀', Ticket],
++} as const
++const feed = ref<keyof typeof feeds>('market')
++const offers = ref<Offer[]>([])
++const chosen = ref<number>()
++const selected = computed(() => offers.value.find((o) => o.id === chosen.value))
++const subtotal = computed(() => Math.round((detail.value?.price ?? 0) * 100) * quantity.value)
++const payable = computed(
++  () => (subtotal.value - Math.round((selected.value?.discount ?? 0) * 100)) / 100,
++)
++const invalid = computed(
++  () =>
++    !!selected.value &&
++    (subtotal.value < Math.round(selected.value.minSpend * 100) || payable.value <= 0),
++)
++const confirming = ref(false)
++function switchFeed(next: keyof typeof feeds) {
++  if (next !== 'market' && !user.value) return emit('login')
++  feed.value = next
++  confirming.value = false
++  load()
++}
++async function clearHistory() {
++  await api('/me/history', 'DELETE')
++  confirming.value = false
++  await load()
++  toast('已清空自己的浏览足迹')
++}
++async function claim(o: Offer) {
++  if (busy.value) return
++  busy.value = true
++  try {
++    await api('/promotions/' + o.id + '/claim', 'PUT')
++    if (offers.value.includes(o)) {
++      o.held = true
++      chosen.value = o.id
++      changeOffer()
++    }
++    toast('已领券，已为本单选中')
++  } finally {
++    busy.value = false
++  }
++}
++function changeOffer() {
++  if (selected.value?.kind === 'FLASH') quantity.value = 1
++  changeQuantity()
++}
+ const quantity = ref(1)
+ const loading = ref(true)
+ const busy = ref(false)
+@@ -91,7 +150,11 @@ async function load(n = 1) {
+   }
+   try {
+     let result: Page<Item>
+-    if (
++    if (feed.value === 'deals') return
++    if (feed.value !== 'market') {
++      const rows = await api<Item[]>('/me/' + feed.value)
++      result = { rows, total: rows.length, page: 1, size: 40 }
++    } else if (
+       publicView &&
+       filters.sort === 'HOT' &&
+       !q &&
+@@ -123,12 +186,25 @@ function reset() {
+   Object.assign(filters, { quality: '', category: '', min: '', max: '', sort: 'NEWEST' })
+   load()
+ }
+-async function inspect(row: Item) {
++async function inspect(row: Item | Offer, preferred?: number) {
+   message.value = ''
+-  const [item, favorite] = await Promise.all([
+-    browsing ? api<Item>('/items/' + row.id) : row,
+-    user.value && browsing ? api<boolean>('/favorites/' + row.id) : false,
++  const id = 'itemId' in row ? row.itemId : row.id
++  const personalized = browsing && user.value && user.value.id !== row.sellerId
++  const [item, favorite, promos] = await Promise.all([
++    browsing || 'itemId' in row ? api<Item>('/items/' + id) : row,
++    user.value && browsing ? api<boolean>('/favorites/' + id) : false,
++    personalized ? api<Page<Offer>>('/promotions?itemId=' + id) : undefined,
++    // 足迹写入失败不阻塞看商品。等待响应可避免立即切到足迹页时读到旧列表。
++    personalized ? api('/me/history/' + id, 'PUT').catch(() => undefined) : undefined,
+   ])
++  const now = Date.now()
++  offers.value = (promos?.rows ?? []).filter(
++    (o) => !o.used && (o.held || o.remaining > 0) && now >= o.startsAt && now < o.endsAt,
++  )
++  chosen.value = offers.value.find((o) => o.id === preferred && (o.held || o.kind === 'FLASH'))?.id
++  if (preferred && !chosen.value && personalized) {
++    toast('此优惠当前不可用，未选中优惠，请确认价格')
++  }
+   saved.value = favorite
+   detail.value = item
+   quantity.value = 1
+@@ -175,6 +251,7 @@ async function checkout() {
+       itemId: detail.value.id,
+       quantity: quantity.value,
+       expectedPrice: detail.value.price,
++      promotionId: chosen.value,
+       requestId,
+     })
+     detail.value = undefined
+@@ -197,7 +274,32 @@ async function change(row: Item) {
+ onMounted(() => load())
+ </script>
+ <template>
+-  <template v-if="mode === 'market'">
++  <div v-if="mode === 'market' && !q" class="feeds" aria-label="市集频道">
++    <button
++      v-for="([label, icon], key) in feeds"
++      :key="key"
++      :aria-pressed="feed === key"
++      @click="switchFeed(key)"
++    >
++      <component :is="icon" />{{ label }}
++    </button>
++  </div>
++  <div v-if="feed === 'history'" class="row between section">
++    <span class="muted">仅自己可见 · 最近浏览的 40 件在售商品</span>
++    <button v-if="page.rows.length" class="link red" @click="confirming = true">清空足迹</button>
++  </div>
++  <Modal v-if="confirming" title="清空浏览足迹" @close="confirming = false">
++    <div class="stack">
++      将删除你的全部浏览记录，保留收藏和订单。<button class="primary" @click="clearHistory">
++        确认清空
++      </button>
++    </div>
++  </Modal>
++  <p class="section muted" v-if="feed === 'recommendations'">
++    参考你近 30 天浏览的品类、收藏和已完成订单。暂无偏好时，优先展示热门商品。
++  </p>
++  <Offers v-if="feed === 'deals'" @show="(o) => inspect(o, o.id)" />
++  <template v-if="mode === 'market' && feed === 'market'">
+     <div class="toolbar row between">
+       <div class="row tabs">
+         <button
+@@ -259,80 +361,94 @@ onMounted(() => load())
+   <p v-if="mode === 'favorites'" class="section muted">
+     收藏不占库存。在售商品降价时，你会收到站内通知。
+   </p>
+-  <div v-if="loading || failed || !page.rows.length" class="empty">
+-    <PackageOpen />
+-    {{
+-      loading
+-        ? '加载中…'
+-        : failed
+-          ? '暂时无法获取列表'
+-          : mode === 'favorites'
+-            ? '还没有收藏，在商品详情点一下爱心吧'
+-            : '暂无符合条件的商品'
+-    }}
+-    <button class="link" v-if="!loading" @click="reset">{{ failed ? '重试' : '重新加载' }}</button>
+-  </div>
+-  <div class="cards" v-else>
+-    <article v-for="row in page.rows" :key="row.id">
+-      <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
+-        <PackageOpen />{{ row.title }} · #{{ row.id }}
+-      </div>
+-      <button v-else class="product" @click="inspect(row)">
+-        <div class="image">
+-          <Cover :cover="row.cover" /><span class="tag">{{
+-            mode === 'favorites' ? '#' + row.id : qualities[row.quality]
+-          }}</span>
++  <template v-if="feed !== 'deals'">
++    <div v-if="loading || failed || !page.rows.length" class="empty">
++      <PackageOpen />
++      {{
++        loading
++          ? '加载中…'
++          : failed
++            ? '暂时无法获取列表'
++            : mode === 'favorites'
++              ? '还没有收藏，在商品详情点一下爱心吧'
++              : feed === 'history'
++                ? '还没有浏览足迹'
++                : '暂无符合条件的商品'
++      }}
++      <button class="link" v-if="!loading" @click="reset">
++        {{ failed ? '重试' : '重新加载' }}
++      </button>
++    </div>
++    <div class="cards" v-else>
++      <article v-for="row in page.rows" :key="row.id">
++        <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
++          <PackageOpen />{{ row.title }} · #{{ row.id }}
+         </div>
+-        <div class="copy">
+-          <h3>{{ row.title }}</h3>
+-          <div class="row between">
+-            <strong class="price"><small>¥</small>{{ money(row.price) }}</strong>
+-            <span class="status" v-if="mode !== 'market'"
+-              >{{ states[row.status] }} · {{ row.stock }} 件</span
+-            >
+-            <span v-else class="muted">{{ categories[row.category] }}</span>
++        <button v-else class="product" @click="inspect(row)">
++          <div class="image">
++            <Cover :cover="row.cover" /><span class="tag">{{
++              mode === 'favorites' ? '#' + row.id : qualities[row.quality]
++            }}</span>
+           </div>
+-          <div v-if="mode !== 'favorites'" class="row between meta">
+-            <span><MapPin />{{ row.location }}</span
+-            ><time>{{ date(row.createdAt) }}</time>
++          <div class="copy">
++            <h3>{{ row.title }}</h3>
++            <div class="row between">
++              <strong class="price"><small>¥</small>{{ money(row.price) }}</strong>
++              <span class="status" v-if="mode !== 'market'"
++                >{{ states[row.status] }} · {{ row.stock }} 件</span
++              >
++              <span v-else class="muted">{{ categories[row.category] }}</span>
++            </div>
++            <div v-if="mode !== 'favorites'" class="row between meta">
++              <span><MapPin />{{ row.location }}</span
++              ><time>{{ date(row.createdAt) }}</time>
++            </div>
+           </div>
+-        </div>
+-      </button>
+-      <div v-if="mode === 'favorites'" class="actions row">
+-        <button class="link" :disabled="saving" @click="toggleFavorite(row.id, true)">
+-          <Heart fill="currentColor" />移出收藏
+-        </button>
+-      </div>
+-      <div v-else-if="mode !== 'market'" class="actions row">
+-        <button
+-          class="link"
+-          v-if="mode === 'mine'"
+-          :disabled="row.status === 'BLOCKED'"
+-          @click="edit = row"
+-        >
+-          编辑
+         </button>
+-        <button
+-          class="link"
+-          :disabled="mode === 'mine' && row.status === 'BLOCKED'"
+-          @click="change(row)"
+-        >
+-          {{ row.status === 'ACTIVE' ? (mode === 'admin' ? '封禁下架' : '下架') : '重新上架' }}
+-        </button>
+-      </div>
+-    </article>
+-  </div>
+-  <Pager
+-    v-if="!failed"
+-    :page="page.page"
+-    :total="page.total"
+-    :size="page.size"
+-    @change="
+-      (n) => {
+-        load(n)
+-      }
+-    "
+-  />
++        <div v-if="mode === 'favorites'" class="actions row">
++          <button class="link" :disabled="saving" @click="toggleFavorite(row.id, true)">
++            <Heart fill="currentColor" />移出收藏
++          </button>
++        </div>
++        <div v-else-if="mode !== 'market'" class="actions row">
++          <button
++            class="link"
++            v-if="mode === 'mine'"
++            :disabled="row.status === 'BLOCKED'"
++            @click="edit = row"
++          >
++            编辑
++          </button>
++          <button
++            class="link"
++            v-if="mode === 'mine' && row.status === 'ACTIVE' && row.stock && row.price > 0.01"
++            @click="promoting = row"
++          >
++            设置优惠
++          </button>
++          <button
++            class="link"
++            :disabled="mode === 'mine' && row.status === 'BLOCKED'"
++            @click="change(row)"
++          >
++            {{ row.status === 'ACTIVE' ? (mode === 'admin' ? '封禁下架' : '下架') : '重新上架' }}
++          </button>
++        </div>
++      </article>
++    </div>
++    <Pager
++      v-if="!failed"
++      :page="page.page"
++      :total="page.total"
++      :size="page.size"
++      @change="
++        (n) => {
++          load(n)
++        }
++      "
++    />
++  </template>
++  <OfferEditor v-if="promoting" :item="promoting" @close="promoting = undefined" />
+   <Editor
+     v-if="edit"
+     :item="edit"
+@@ -382,6 +498,38 @@ onMounted(() => load())
+       </div>
+       <template v-if="browsing && user?.id !== detail.sellerId && detail.stock">
+         <form @submit.prevent="checkout" class="stack">
++          <div class="stack savings" v-if="offers.length">
++            <label
++              >本单优惠<select v-model="chosen" @change="changeOffer" :disabled="busy">
++                <option :value="undefined">不使用优惠</option>
++                <option
++                  v-for="o in offers.filter((x) => x.kind === 'FLASH' || x.held)"
++                  :key="o.id"
++                  :value="o.id"
++                >
++                  {{ o.kind === 'FLASH' ? '秒杀 · 限一件' : '优惠券'
++                  }}{{ o.minSpend ? ' · 满 ¥' + money(o.minSpend) : '' }} · 减 ¥{{
++                    money(o.discount)
++                  }}
++                </option>
++              </select></label
++            >
++            <button
++              v-for="o in offers.filter((x) => x.kind === 'COUPON' && !x.held)"
++              :key="o.id"
++              :disabled="busy"
++              type="button"
++              class="link"
++              @click="claim(o)"
++            >
++              领取{{ o.minSpend ? '满 ¥' + money(o.minSpend) : '' }}减 ¥{{ money(o.discount) }} 券
++            </button>
++            <small v-if="selected"
++              >已减 ¥{{ money(selected.discount) }} · {{ date(selected.endsAt) }} 结束 ·
++              每单限一种优惠</small
++            >
++            <small v-if="invalid" class="red">未达到优惠条件，请调整数量或取消使用优惠。</small>
++          </div>
+           <label
+             >购买数量<input
+               v-model.number="quantity"
+@@ -389,6 +537,7 @@ onMounted(() => load())
+               required
+               min="1"
+               :max="Math.min(detail.stock, 99)"
++              :disabled="busy || selected?.kind === 'FLASH'"
+               @input="changeQuantity"
+           /></label>
+           <small>
+@@ -397,9 +546,9 @@ onMounted(() => load())
+               >卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template
+             >
+           </small>
+-          <button class="primary" :disabled="busy">
++          <button class="primary checkout" :disabled="busy || invalid">
+             <ShoppingBag />{{
+-              user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买'
++              invalid ? '暂不可用此优惠' : user ? '确认下单 · ¥' + money(payable) : '登录后购买'
+             }}
+           </button>
+         </form>
+@@ -436,3 +585,48 @@ onMounted(() => load())
+     </form>
+   </Modal>
+ </template>
++
++<style scoped>
++.feeds {
++  display: flex;
++  gap: 6px;
++  margin: 22px 0;
++  padding: 5px;
++  background: white;
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  width: fit-content;
++  max-width: 100%;
++}
++.feeds button {
++  padding: 10px 18px;
++  border-radius: 11px;
++  font-weight: 600;
++}
++.feeds button[aria-pressed='true'] {
++  color: white;
++  background: var(--blue);
++}
++.checkout {
++  position: sticky;
++  bottom: 10px;
++  box-shadow: 0 0 0 10px white;
++}
++.savings {
++  padding: 14px;
++  background: var(--light);
++  border-radius: 14px;
++}
++@media (max-width: 620px) {
++  .feeds {
++    width: 100%;
++    gap: 0;
++  }
++  .feeds button {
++    flex: 1;
++    padding: 9px 1px;
++    font-size: 13px;
++    flex-direction: column;
++  }
++}
++</style>
+diff --git a/web/src/OfferEditor.vue b/web/src/OfferEditor.vue
+new file mode 100644
+index 0000000..f103663
+--- /dev/null
++++ b/web/src/OfferEditor.vue
+@@ -0,0 +1,96 @@
++<script setup lang="ts">
++import { ref } from 'vue'
++import { api, money, toast, type Item } from './api'
++import Modal from './Modal.vue'
++
++const { item } = defineProps<{ item: Item }>()
++const emit = defineEmits<{ close: [] }>()
++const kind = ref('COUPON')
++const discount = ref(Math.max(0.01, Math.floor(item.price * 10) / 100))
++const minSpend = ref(0)
++const quota = ref(1)
++const delay = ref(0)
++const duration = ref(60)
++const busy = ref(false)
++async function submit() {
++  if (busy.value) return
++  busy.value = true
++  try {
++    const startsAt = Date.now() + delay.value * 60000
++    await api('/promotions', 'POST', {
++      itemId: item.id,
++      kind: kind.value,
++      discount: discount.value,
++      minSpend: kind.value === 'FLASH' ? 0 : minSpend.value,
++      quota: quota.value,
++      startsAt: delay.value ? startsAt : 0,
++      endsAt: startsAt + duration.value * 60000,
++    })
++    emit('close')
++    toast('活动已发布，可在市集的「领券秒杀」查看')
++  } finally {
++    busy.value = false
++  }
++}
++</script>
++<template>
++  <Modal title="设置优惠" @close="emit('close')">
++    <form class="stack" @submit.prevent="submit">
++      <strong>{{ item.title }} · ¥{{ money(item.price) }} · 库存 {{ item.stock }}</strong>
++      <label
++        >优惠类型<select v-model="kind">
++          <option value="COUPON">单品优惠券</option>
++          <option value="FLASH">限时秒杀</option>
++        </select></label
++      >
++      <label
++        >每单减免（元）<input
++          type="number"
++          required
++          step=".01"
++          min=".01"
++          :max="(item.price - 0.01).toFixed(2)"
++          v-model.number="discount"
++      /></label>
++      <label v-if="kind === 'COUPON'"
++        >使用门槛（元）<input
++          type="number"
++          required
++          step=".01"
++          min="0"
++          :max="(item.price * Math.min(item.stock, 99)).toFixed(2)"
++          v-model.number="minSpend"
++      /></label>
++      <label
++        >活动名额<input
++          type="number"
++          required
++          min="1"
++          :max="kind === 'FLASH' ? Math.min(item.stock, 999) : 999"
++          v-model.number="quota"
++      /></label>
++      <label
++        >几分钟后开始（0 为立即）<input
++          type="number"
++          required
++          min="0"
++          max="43199"
++          v-model.number="delay"
++      /></label>
++      <label
++        >持续分钟数<input
++          type="number"
++          required
++          min="1"
++          :max="43200 - delay"
++          v-model.number="duration"
++      /></label>
++      <small
++        >优惠由你承担，每人每场一次。{{
++          kind === 'FLASH' ? '秒杀限买一件，与原价订单共用库存。' : '领取不锁库存，每单限用一张。'
++        }}发布后规则固定，到期自动结束。</small
++      >
++      <button class="primary" :disabled="busy">发布活动</button>
++    </form>
++  </Modal>
++</template>
+diff --git a/web/src/Offers.vue b/web/src/Offers.vue
+new file mode 100644
+index 0000000..ed9023f
+--- /dev/null
++++ b/web/src/Offers.vue
+@@ -0,0 +1,145 @@
++<script setup lang="ts">
++import { ref, onMounted, onUnmounted } from 'vue'
++import { api, date, money, toast, user, type Offer, type Page } from './api'
++import { Ticket, Zap } from 'lucide-vue-next'
++import Pager from './Pager.vue'
++
++const emit = defineEmits<{ show: [Offer] }>()
++const mine = ref(false)
++const page = ref<Page<Offer>>()
++const now = ref(Date.now())
++const busy = ref(false)
++let revision = 0
++let timer: number
++function filter(own: boolean) {
++  mine.value = own
++  load()
++}
++async function load(n = 1): Promise<void> {
++  const id = ++revision
++  const rows = await api<Page<Offer>>('/promotions?mine=' + mine.value + '&page=' + n)
++  if (id !== revision) return
++  if (!rows.rows.length && n > 1) return void load(1)
++  page.value = rows
++}
++function timing(o: Offer) {
++  if (now.value < o.startsAt) return date(o.startsAt) + ' 开始'
++  if (now.value >= o.endsAt) return '已结束'
++  const seconds = Math.ceil((o.endsAt - now.value) / 1000)
++  return seconds >= 3600
++    ? date(o.endsAt) + ' 结束'
++    : '剩余 ' + Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒'
++}
++async function claim(o: Offer) {
++  busy.value = true
++  try {
++    await api('/promotions/' + o.id + '/claim', 'PUT')
++    toast('已领取，查看商品即可使用')
++  } finally {
++    busy.value = false
++    await load(page.value?.page)
++  }
++}
++onMounted(() => {
++  timer = window.setInterval(() => (now.value = Date.now()), 1000)
++  load()
++})
++onUnmounted(() => window.clearInterval(timer))
++</script>
++<template>
++  <div class="stack">
++    <div class="row between">
++      <div class="row tabs">
++        <button :class="{ active: !mine }" @click="filter(false)">全部活动</button
++        ><button :class="{ active: mine }" @click="filter(true)">我参与的</button>
++      </div>
++      <button class="link" @click="load()">刷新活动</button>
++    </div>
++    <div class="deals" v-if="page?.rows.length">
++      <section
++        v-for="o in page.rows"
++        :key="o.id"
++        class="stack deal"
++        :class="{ flash: o.kind === 'FLASH' }"
++      >
++        <div class="row between">
++          <strong class="row"
++            ><Zap v-if="o.kind === 'FLASH'" /><Ticket v-else />{{
++              o.kind === 'FLASH' ? '限时秒杀' : '单品券'
++            }}
++            · 减 ¥{{ money(o.discount) }}</strong
++          >
++          <small>{{ timing(o) }}</small>
++        </div>
++        <h3>{{ o.title }}</h3>
++        <div class="muted">
++          原价 ¥{{ money(o.price) }} ·
++          {{
++            o.kind === 'FLASH'
++              ? '每人限购一件'
++              : o.minSpend
++                ? '满 ¥' + money(o.minSpend) + ' 可用'
++                : '无门槛'
++          }}
++          · 剩 {{ o.remaining }} 份
++        </div>
++        <div class="row between">
++          <span class="muted">{{
++            o.sellerId === user?.id
++              ? '我的活动'
++              : o.used
++                ? '已使用'
++                : o.held
++                  ? '已领取'
++                  : !o.stock
++                    ? '无库存'
++                    : o.remaining === 0
++                      ? '已抢完'
++                      : '库存 ' + o.stock + ' 件'
++          }}</span>
++          <button
++            class="primary"
++            v-if="o.kind === 'COUPON' && !o.held && o.sellerId !== user?.id"
++            :disabled="busy || !o.remaining || !o.stock || now < o.startsAt || now >= o.endsAt"
++            @click="claim(o)"
++          >
++            立即领券
++          </button>
++          <button class="soft" v-else @click="emit('show', o)">查看商品</button>
++        </div>
++      </section>
++    </div>
++    <div class="empty" v-else-if="page">
++      {{ mine ? '暂时没有参与中的活动' : '暂时没有活动，在「我的发布」中可为在售商品设置优惠。' }}
++    </div>
++    <Pager v-if="page" :page="page.page" :size="page.size" :total="page.total" @change="load" />
++  </div>
++</template>
++<style scoped>
++.deals {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
++  gap: 16px;
++}
++.deal {
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  padding: 20px;
++  background: linear-gradient(120deg, #edf2ff, white 65%);
++}
++.deal strong {
++  color: var(--blue);
++}
++.flash {
++  background: linear-gradient(120deg, #ffefe5, white 65%);
++}
++.flash strong {
++  color: #b5410d;
++}
++.deal h3 {
++  font-size: 18px;
++}
++.deal .row {
++  flex-wrap: wrap;
++}
++</style>
+diff --git a/web/src/api.ts b/web/src/api.ts
+index 1eba08b..c5e6b83 100644
+--- a/web/src/api.ts
++++ b/web/src/api.ts
+@@ -32,7 +32,25 @@ export interface Meeting {
+   confirmed: boolean
+   version: number
+ }
++export interface Offer {
++  id: number
++  itemId: number
++  sellerId: number
++  title: string
++  kind: 'COUPON' | 'FLASH'
++  minSpend: number
++  discount: number
++  price: number
++  stock: number
++  remaining: number
++  startsAt: number
++  endsAt: number
++  held: boolean
++  used: boolean
++}
+ export interface OrderInfo {
++  promotionKind?: Offer['kind']
++  discount?: number
+   payment: 'HELD' | 'PROTECTED' | 'FROZEN' | 'REFUNDED' | 'SETTLED' | null
+   releaseAt: number | null
+   serviceState: string | null
