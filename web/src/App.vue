@@ -1,0 +1,270 @@
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted, reactive, watch } from 'vue'
+import {
+  Bell,
+  ClipboardList,
+  Search,
+  Store,
+  ShieldCheck,
+  RefreshCw,
+  UserRound,
+  Plus,
+  X,
+} from 'lucide-vue-next'
+import { api, user, toast, message, clearSession, type Account } from './api'
+import Modal from './Modal.vue'
+import Market from './Market.vue'
+import Editor from './Editor.vue'
+import Board from './Board.vue'
+
+const view = ref('market')
+const headings: Record<string, string> = {
+  orders: '我的订单',
+  notices: '消息中心',
+  mine: '我的发布',
+  admin: '管理工作台',
+}
+const modal = ref('')
+const query = ref('')
+const submitted = ref('')
+const revision = ref(0)
+type PublicConfig = { demo: boolean; expireMinutes: number }
+const config = ref<PublicConfig>()
+const unread = ref(0)
+const busy = ref(false)
+const credentials = reactive({ username: '', password: '', nickname: '', campus: '' })
+let timer: number
+
+function go(target: string) {
+  message.value = ''
+  modal.value = ''
+  if (!user.value && target !== 'market') return openAccount()
+  if (target === 'publish') {
+    modal.value = 'publish'
+    return
+  }
+  if (target !== 'market') submitted.value = query.value = ''
+  view.value = target
+  revision.value++
+  window.scrollTo(0, 0)
+}
+function search() {
+  submitted.value = query.value.trim()
+  go('market')
+}
+function home() {
+  submitted.value = query.value = ''
+  go('market')
+}
+function openAccount() {
+  message.value = ''
+  Object.assign(credentials, {
+    username: '',
+    password: '',
+    nickname: user.value?.nickname || '',
+    campus: user.value?.campus || '',
+  })
+  modal.value = user.value ? 'profile' : 'login'
+}
+async function authenticate(name?: string) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const { nickname, campus, username, password } = credentials
+    if (modal.value === 'profile' && !name) {
+      user.value = await api<Account>('/me', 'PUT', { nickname, campus })
+      modal.value = ''
+      toast('个人信息已更新')
+      return
+    }
+    if (modal.value === 'register' && !name) await api('/auth/register', 'POST', credentials)
+    const session = await api<{ token: string; user: Account }>(
+      '/auth/login',
+      'POST',
+      name ? { username: name, password: 'Campus@123' } : { username, password },
+    )
+    sessionStorage.setItem('ct-token', session.token)
+    user.value = session.user
+    credentials.password = ''
+    home()
+    toast('欢迎，' + user.value.nickname)
+    refreshCount()
+  } finally {
+    busy.value = false
+  }
+}
+async function logout() {
+  try {
+    await api('/me/logout', 'POST')
+  } finally {
+    clearSession()
+    home()
+  }
+}
+async function refreshCount() {
+  const id = user.value?.id
+  if (!id) return
+  const count = await api<number>('/notices/unread')
+  if (id === user.value?.id) unread.value = count
+}
+watch(user, (value) => {
+  if (!value) {
+    unread.value = 0
+    view.value = 'market'
+    modal.value = ''
+    revision.value++
+  }
+})
+onMounted(async () => {
+  config.value = await api<PublicConfig>('/config')
+  if (sessionStorage.getItem('ct-token')) user.value = await api<Account>('/me')
+  timer = window.setInterval(() => {
+    if (!document.hidden) refreshCount()
+  }, 15000)
+  refreshCount()
+})
+onUnmounted(() => clearInterval(timer))
+</script>
+
+<template>
+  <header>
+    <div class="wrap topbar">
+      <button class="brand" @click="home"><img src="/mark.svg" alt="" />Campus<span>Trade</span></button>
+      <form role="search" class="search" @submit.prevent="search">
+        <Search /><input
+          v-model="query"
+          placeholder="搜索校园好物"
+          maxlength="64"
+          aria-label="搜索商品"
+        />
+        <button v-if="query" class="icon" type="button" @click="home" aria-label="清除搜索">
+          <X />
+        </button>
+        <button class="search-button">搜索</button>
+      </form>
+      <nav>
+        <button :class="{ current: view === 'market' }" @click="home"><Store />市集</button>
+        <button :class="{ current: view === 'orders' }" @click="go('orders')">
+          <ClipboardList />订单
+        </button>
+        <button :class="{ current: view === 'notices' }" @click="go('notices')">
+          <Bell />消息<b v-if="unread">{{ unread }}</b>
+        </button>
+        <button v-if="user?.roleName === 'ADMIN'" @click="go('admin')"><ShieldCheck />管理</button>
+        <button class="account" @click="openAccount">
+          <i v-if="user">{{ user.nickname[0] }}</i
+          ><UserRound v-else /> <span>{{ user?.nickname || '登录' }}</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section v-if="view === 'market' && !submitted" class="hero">
+      <div>
+        <h1>校园闲置<span>市集</span></h1>
+        <p>让闲置找到新主人，好物就在同学身边。</p>
+        <div class="row">
+          <button class="primary" @click="go('publish')"><Plus />发布闲置</button>
+          <button class="soft" @click="go('mine')">我的发布</button>
+        </div>
+      </div>
+    </section>
+    <div v-if="view !== 'market' || submitted" class="page-head row between">
+      <h1>{{ headings[view] || '搜索结果 · ' + submitted }}</h1>
+      <button v-if="view === 'mine'" class="primary" @click="go('publish')"><Plus />发布闲置</button>
+      <button v-else class="soft" @click="go(view)"><RefreshCw />刷新</button>
+    </div>
+    <Market
+      v-if="view === 'market' || view === 'mine'"
+      :key="revision"
+      :mode="view"
+      :expire-minutes="config?.expireMinutes"
+      :q="submitted"
+      @go="go"
+      @login="openAccount"
+      @changed="refreshCount"
+    />
+    <Board v-else :key="revision" :view="view" @changed="refreshCount" />
+  </main>
+  <footer class="wrap row between">
+    <span>CampusTrade · 校园二手交易平台</span>
+    <a href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
+  </footer>
+
+  <Editor
+    v-if="modal === 'publish'"
+    @close="modal = ''"
+    @saved="
+      () => {
+        go('mine')
+        toast('发布成功')
+      }
+    "
+  />
+  <Modal
+    v-else-if="modal"
+    :title="modal === 'profile' ? '个人信息' : modal === 'login' ? '登录 CampusTrade' : '注册新账号'"
+    @close="modal = ''"
+  >
+    <form class="stack" @submit.prevent="authenticate()">
+      <template v-if="modal !== 'profile'">
+        <label
+          >账号<input
+            v-model.trim="credentials.username"
+            required
+            pattern="[A-Za-z0-9_]{3,24}"
+            placeholder="3–24 位英文字母、数字或下划线"
+            autocomplete="username"
+        /></label>
+        <label
+          >密码<input
+            v-model="credentials.password"
+            type="password"
+            required
+            minlength="8"
+            maxlength="64"
+            placeholder="至少 8 位"
+            :autocomplete="modal === 'login' ? 'current-password' : 'new-password'"
+        /></label>
+      </template>
+      <template v-if="modal !== 'login'">
+        <label>昵称<input v-model.trim="credentials.nickname" maxlength="32" required /></label>
+        <label>学校或校区<input v-model.trim="credentials.campus" maxlength="48" required /></label>
+      </template>
+      <button class="primary" :disabled="busy">
+        {{ modal === 'profile' ? '保存修改' : modal === 'login' ? '登录' : '注册并登录' }}
+      </button>
+    </form>
+    <button
+      v-if="modal !== 'profile'"
+      class="link wide"
+      @click="
+        () => {
+          modal = modal === 'login' ? 'register' : 'login'
+          message = ''
+        }
+      "
+    >
+      {{ modal === 'login' ? '没有账号？立即注册' : '已有账号？返回登录' }}
+    </button>
+    <div v-else class="row between">
+      <button class="link" @click="go('mine')">我的发布</button>
+      <button class="link red" @click="logout">退出登录</button>
+    </div>
+    <section v-if="config?.demo && modal !== 'register'" class="demo">
+      <h4>本地演示 · 快速切换身份</h4>
+      <div class="row">
+        <button
+          v-for="(label, name) in { buyer: '买家', seller: '卖家', admin: '管理员' }"
+          :key="name"
+          :disabled="busy"
+          class="soft"
+          @click="authenticate(name)"
+        >
+          {{ label }}
+        </button>
+      </div>
+    </section>
+  </Modal>
+  <div v-if="message" class="toast" role="status">{{ message }}</div>
+</template>

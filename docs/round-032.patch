@@ -1,0 +1,143 @@
+--- a/src/main/java/cn/campustrade/order/OrderChangeResponses.java
++++ b/src/main/java/cn/campustrade/order/OrderChangeResponses.java
+@@ -8,15 +8,10 @@
+ import io.swagger.v3.oas.annotations.responses.ApiResponses;
+ import java.lang.annotation.*;
+ 
+-/** 两个入口共享参数、登录和订单不存在的说明。权限与冲突示例由入口按实际动作声明。 */
++/** 共享登录和订单不存在的说明。普通入口还要校验操作名，所以 400 由两个入口分别声明。 */
+ @Target(ElementType.METHOD)
+ @Retention(RetentionPolicy.RUNTIME)
+ @ApiResponses({
+-    @ApiResponse(responseCode = "400", description = "路径参数格式错误，请核对订单编号和操作名",
+-        content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+-            examples = @ExampleObject(value = """
+-                {"code":"INVALID","message":"请检查字段名称、格式和参数范围","data":null}
+-                """))),
+     @ApiResponse(responseCode = "401", description = "未登录或登录凭证失效，请重新登录",
+         content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+             examples = @ExampleObject(value = """
+@@ -29,6 +24,10 @@
+                 """)))
+ })
+ public @interface OrderChangeResponses {
++    String INVALID_ID = """
++            {"code":"INVALID","message":"请检查字段名称、格式和参数范围","data":null}
++            """;
++
+     String CANCEL_CONFLICT = """
+             {"code":"CONFLICT","message":"订单已结束","data":null}
+             """;
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -22,6 +22,9 @@
+ public class TradeController {
+     private static final String ACTION_HINT =
+             "订单操作（action）请使用大写 ACCEPT（接单）、COMPLETE（确认收货）或 CANCEL（取消订单）";
++    // 文档示例与参数校验共用操作提示，避免两处文案不一致。
++    private static final String INVALID_ACTION =
++            "{\"code\":\"INVALID\",\"message\":\"" + ACTION_HINT + "\",\"data\":null}";
+ 
+     // 三种动作返回同一份订单结构。示例只替换最后的状态，编号和毫秒时间戳均为演示值。
+     private static final String ORDER_PREFIX = """
+@@ -55,7 +58,8 @@
+     @OrderChangeResponses
+     @Operation(summary = "订单参与者接单、确认收货或取消订单",
+         description = """
+-            使用登录令牌，无需请求体。200 和 409 请选择与 action 同名的示例，403 共用一个示例。
++            使用登录令牌，无需请求体。400 按出错字段选择 id 或 action 示例。
++            200 和 409 请选择与 action 同名的示例，403 共用一个示例。
+ 
+             - ACCEPT 接单。仅卖家可对 PENDING（待接单）订单操作。服务器时间必须早于 expiresAt（毫秒时间戳）。
+               恰好到期或已超时，即使仍显示待接单也返回 409。非卖家返回 403。
+@@ -72,6 +76,16 @@
+                         @ExampleObject(name = "ACCEPT", summary = "ACCEPT 卖家接单", value = ORDER_PREFIX + "\"ACCEPTED\"}}"),
+                         @ExampleObject(name = "COMPLETE", summary = "COMPLETE 买家确认收货", value = ORDER_PREFIX + "\"COMPLETED\"}}"),
+                         @ExampleObject(name = "CANCEL", summary = "CANCEL 取消订单", value = ORDER_PREFIX + "\"CANCELLED\"}}")
++                    })),
++            @ApiResponse(responseCode = "400", description = "订单编号 id 应为整数，操作名 action 须大写。两项都填错时先检查 id。",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = {
++                        @ExampleObject(name = "id", summary = "订单编号格式错误",
++                            description = "POST /api/orders/bad-id/CANCEL。请把 bad-id 换成下单返回的 data.id。",
++                            value = OrderChangeResponses.INVALID_ID),
++                        @ExampleObject(name = "action", summary = "操作名拼写错误或全为空格",
++                            description = "POST /api/orders/27/accept。卖家接单请用 ACCEPT，27 为示例编号。",
++                            value = INVALID_ACTION)
+                     })),
+             @ApiResponse(responseCode = "409", description = "订单已处理、接单超时或当前状态不支持此操作，请刷新后核对订单状态",
+                 content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+--- a/src/main/java/cn/campustrade/admin/AdminController.java
++++ b/src/main/java/cn/campustrade/admin/AdminController.java
+@@ -75,6 +75,9 @@
+             @ApiResponse(responseCode = "200", description = "返回已取消的订单，data.status 为 CANCELLED",
+                 content = @Content(mediaType = "application/json",
+                     schema = @Schema(ref = "#/components/schemas/ApiTradeOrder"))),
++            @ApiResponse(responseCode = "400", description = "订单编号 id 应为整数。请将 /api/admin/orders/bad-id/cancel 中的 bad-id 换成管理列表中的订单编号，保留小写 cancel。",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = @ExampleObject(value = OrderChangeResponses.INVALID_ID))),
+             @ApiResponse(responseCode = "409", description = "订单已结束或状态刚发生变化，请刷新。示例为重复取消",
+                 content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+                     examples = @ExampleObject(value = OrderChangeResponses.CANCEL_CONFLICT))),
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -196,6 +196,10 @@
+ 
+         // 管理入口只支持取消，不应出现卖家接单的选项。
+         if (adminRoute) {
++            assertFalse(media(responses, 400).has("examples"));
++            String description = responses.at("/400/description").asText();
++            assertTrue(description.contains("订单编号") && description.contains("cancel"), description);
++            assertFalse(description.contains("操作名") || description.contains("action"), description);
+             assertFalse(media(responses, 409).has("examples"));
+             assertFalse(media(responses, 200).has("examples"));
+         }
+@@ -207,7 +211,8 @@
+         String authorized = adminRoute ? adminToken : buyerToken;
+         // 管理员不是这笔订单的交易方，在普通入口也不能代替双方操作。
+         String forbidden = adminRoute ? buyerToken : adminToken;
+-        assertExample(responses, 400, template.replace("{id}", "invalid"), authorized);
++        // 普通入口有两种 400 示例，由 orderBadRequestExamplesMatchApi 分别核对。
++        if (adminRoute) assertExample(responses, 400, template.replace("{id}", "bad-id"), authorized);
+         assertExample(responses, 401, url, null);
+         assertExample(responses, 403, url, forbidden);
+         assertExample(responses, 404, template.replace("{id}", "-1"), authorized);
+@@ -219,6 +224,23 @@
+             assertOrderSuccess(responses, "CANCEL", "CANCELLED", url, authorized);
+             assertNamedConflict(responses, "CANCEL", url, authorized);
+         }
++    }
++
++    @ParameterizedTest(name = "订单 400 示例 {2} 对应 {0}/{1}")
++    @CsvSource({"bad-id, CANCEL, id", "27, accept, action", "27, ' ', action", "bad-id, accept, id"})
++    void orderBadRequestExamplesMatchApi(String id, String action, String field) throws Exception {
++        JsonNode responses = orderActionOperation().path("responses");
++        JsonNode examples = media(responses, 400).path("examples");
++        assertEquals(2, examples.size(), "普通入口的 400 应分别说明 id 和 action");
++        assertTrue(examples.at("/id/summary").asText().contains("订单编号"));
++        assertTrue(examples.at("/action/summary").asText().contains("操作名"));
++        assertTrue(responses.at("/400/description").asText().contains("先检查 id"));
++
++        // 两项都错时，先绑定的 id 决定响应。按 JSON 对象比较，不能只比同为 400 的状态码。
++        var result = mvc.perform(post("/api/orders/{id}/{action}", id, action)
++                        .header("Authorization", token("seller")))
++                .andExpect(status().isBadRequest()).andReturn().getResponse();
++        assertEquals(json.readTree(result.getContentAsByteArray()), namedExample(responses, 400, field));
+     }
+ 
+     @ParameterizedTest(name = "不支持的订单操作 [{0}] 应给出大写选项")
+@@ -309,11 +331,11 @@
+         return responses.path(String.valueOf(status)).path("content").path("application/json");
+     }
+ 
+-    private JsonNode namedExample(JsonNode responses, int status, String action) {
++    private JsonNode namedExample(JsonNode responses, int status, String name) {
+         JsonNode content = media(responses, status);
+         assertFalse(content.has("example"), "同一媒体类型不能同时声明 example 和 examples");
+-        JsonNode example = content.path("examples").path(action).path("value");
+-        assertTrue(example.isObject(), "缺少 JSON 示例 " + status + " " + action);
++        JsonNode example = content.path("examples").path(name).path("value");
++        assertTrue(example.isObject(), "缺少 JSON 示例 " + status + " " + name);
+         return example;
+     }
+ 

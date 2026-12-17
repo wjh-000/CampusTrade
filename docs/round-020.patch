@@ -1,0 +1,120 @@
+--- a/README.md
++++ b/README.md
+@@ -90,13 +90,22 @@
+ 
+ 浏览器访问同一地址。若端口冲突先用 `$env:APP_PORT='18082'` 再启动容器，浏览器和宿主机检查命令也改用 18082。MySQL 配置首次只初始化 admin，密码为 .env 中的 ADMIN_PASSWORD。注册两个普通用户，一个发布，一个购买。停止容器执行 `docker compose down`，保留卷。初始化后更改环境变量不会重设数据库中已有用户的密码。
+ 
+-### 用 Compose 设置接单期限
++### 用 Compose 设置接单期限和扫描间隔
+ 
+-默认无需额外配置。想在 Docker 演示中改为 5 分钟，可以在本地 `.env` 中添加一行 `TRADE_EXPIRE_MINUTES=5`。如果启动 Compose 的终端也设置了同名变量，终端值优先。要恢复应用默认的 30 分钟，请移除这两处覆盖。不要把值留空或填成 0。
++这两项只交给应用服务 `app`。默认卖家有 30 分钟接单，后台每轮查完超时订单后等 30 秒再查。想做短时演示，可以在本地 `.env` 里增加以下两行，也可以只改其中一项。
++
++```dotenv
++TRADE_EXPIRE_MINUTES=1
++TRADE_SCAN_MS=5000
++```
++
++第一行给卖家 1 分钟接单，第二行让后台每轮查完后等 5000 毫秒（5 秒）。两项都填正整数。终端中设置的同名变量优先。要恢复某一项的默认值，请同时移除终端和 `.env` 里的这一项。写成 `TRADE_SCAN_MS=` 会传入空字符串，导致应用启动失败。
+ 
+ 修改后在项目目录重新执行 `docker compose up -d --wait --wait-timeout 240 app`。首次部署或需要重建镜像时加上 `--build`。如果配置发生变化，Compose 可能重建应用容器，正在使用的服务会短暂中断。只执行 `docker compose restart` 不会加载新的环境变量。刷新页面，访问 [配置接口](http://127.0.0.1:18081/api/config) 核对 `data.expireMinutes`。使用自定义 APP_PORT 时请替换链接端口。
+ 
+-安装了 Python 3.10+ 和 Docker Compose 后，可在项目根目录执行 `python scripts/check_compose_expiry.py`。它用临时的占位配置核对 7 种情况，不启动容器，也不会修改本地 `.env`。检查自己的部署配置可用 `docker compose config --quiet`。不要分享完整配置输出，其中可能包含密码。
++配置接口只显示接单期限和演示开关。显式设置了扫描间隔时，可执行 `docker compose exec -T app printenv TRADE_SCAN_MS` 单独查看应用容器收到的值。上例应打印 `5000`。未设置时该命令没有输出且返回非零状态，默认值由应用提供。
++
++安装了 Python 3.10+ 和 Docker Compose 后，可在项目根目录执行 `python scripts/check_compose_expiry.py`。它用临时占位配置核对 15 种情况，包括两项各自覆盖、同时设置以及 MySQL 和 Redis 都收不到这两项。脚本不启动容器，也不会修改本地 `.env`。检查自己的部署配置可用 `docker compose config --quiet`。不要分享完整配置输出，其中可能包含密码。
+ 
+ ### 直接使用已有的 MySQL 和 Redis
+ 
+--- a/compose.yaml
++++ b/compose.yaml
+@@ -40,8 +40,9 @@
+     ports:
+       - "127.0.0.1:${APP_PORT:-18081}:18081"
+     environment:
+-      # 只传递外部设置的期限。未设置时由 application.yml 提供默认值。
++      # 接单期限（分钟）和扫描间隔（毫秒）可独立设置。默认值统一由 application.yml 提供。
+       TRADE_EXPIRE_MINUTES:
++      TRADE_SCAN_MS:
+       DB_HOST: mysql
+       DB_PASSWORD: ${DB_PASSWORD}
+       REDIS_HOST: redis
+--- a/scripts/check_compose_expiry.py
++++ b/scripts/check_compose_expiry.py
+@@ -1,45 +1,58 @@
+-"""离线核对接单期限。只调用 docker compose config，不启动服务或读取项目 .env。"""
++"""离线核对接单期限和扫描间隔。只解析 Compose，不启动服务或读取项目 .env。"""
+ import json
+ import os
+ import subprocess
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+ 
+-KEY = "TRADE_EXPIRE_MINUTES"
++EXPIRY = "TRADE_EXPIRE_MINUTES"
++SCAN = "TRADE_SCAN_MS"
++KEYS = (EXPIRY, SCAN)
+ ROOT = Path(__file__).resolve().parents[1]
+ 
+ 
+-def resolve(directory: Path, file_value: str | None, shell_value: str | None) -> str | None:
++def resolve(directory: Path, file_values: dict[str, str], shell_values: dict[str, str]) -> dict[str, str]:
+     # 复制 Compose 文件到临时目录后，只提供测试用配置，避免带入开发机的部署参数。
+-    env = {k: v for k, v in os.environ.items() if k != KEY and not k.startswith("COMPOSE_")}
++    env = {k: v for k, v in os.environ.items() if k not in (*KEYS, "APP_PORT") and not k.startswith("COMPOSE_")}
+     for name in ("MYSQL_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD"):
+         env[name] = "test-placeholder"
+-    if shell_value is not None:
+-        env[KEY] = shell_value
+-    line = "" if file_value is None else f"{KEY}={file_value}\n"
+-    (directory / ".env").write_text(line, encoding="utf-8")
++    env.update(shell_values)
++    lines = "".join(f"{key}={value}\n" for key, value in file_values.items())
++    (directory / ".env").write_text(lines, encoding="utf-8")
+     raw = subprocess.check_output(
+         ["docker", "compose", "-p", "campustrade-check", "-f", "compose.yaml", "config", "--format", "json"],
+         cwd=directory, env=env, timeout=30,
+     )
+     services = json.loads(raw)["services"]
+     for name in ("mysql", "redis"):
+-        if KEY in services[name]["environment"]:
+-            raise AssertionError(f"{name} 不应收到接单期限")
+-    return services["app"]["environment"].get(KEY)
++        if any(key in services[name]["environment"] for key in KEYS):
++            raise AssertionError(f"{name} 不应收到订单时间参数")
++    app = services["app"]["environment"]
++    # Compose 可用 null 表示未设置。空字符串则必须保留，让应用负责校验。
++    return {key: app[key] for key in KEYS if app.get(key) is not None}
+ 
+ 
+ if __name__ == "__main__":
+-    # 未设置和显式空字符串是两种输入。只验证传递，正整数校验由应用负责。
++    # 每行依次为临时 .env、终端变量、最终传给应用的两个时间参数。
+     cases = [
+-        (None, None, None), ("5", None, "5"), (None, "7", "7"), ("5", "1", "1"),
+-        (None, "0", "0"), ("-1", None, "-1"), ("", None, ""),
++        ({}, {}, {}),
++        ({EXPIRY: "1", SCAN: "5000"}, {SCAN: "1000"}, {EXPIRY: "1", SCAN: "1000"}),
++        ({EXPIRY: "1", SCAN: "1500"}, {EXPIRY: "7"}, {EXPIRY: "7", SCAN: "1500"}),
+     ]
++    for key, file, shell, override in [(EXPIRY, "5", "7", "1"), (SCAN, "5000", "7000", "1000")]:
++        cases.extend([
++            ({key: file}, {}, {key: file}),
++            ({}, {key: shell}, {key: shell}),
++            ({key: file}, {key: override}, {key: override}),
++            ({}, {key: "0"}, {key: "0"}),
++            ({key: "-1"}, {}, {key: "-1"}),
++            ({key: ""}, {}, {key: ""}),
++        ])
+     with TemporaryDirectory() as temp:
+         work = Path(temp)
+         (work / "compose.yaml").write_bytes((ROOT / "compose.yaml").read_bytes())
+-        for file_value, shell_value, expected in cases:
+-            actual = resolve(work, file_value, shell_value)
++        for index, (file_values, shell_values, expected) in enumerate(cases, start=1):
++            actual = resolve(work, file_values, shell_values)
+             if actual != expected:
+-                raise AssertionError(f"{KEY} 期望 {expected!r}，实际 {actual!r}")
+-    print(f"PASS {len(cases)} Compose expiry checks")
++                raise AssertionError(f"用例 {index} 期望 {expected!r}，实际 {actual!r}")
++    print(f"PASS {len(cases)} Compose order timing checks")

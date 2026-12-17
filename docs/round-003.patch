@@ -1,0 +1,70 @@
+--- a/src/test/java/cn/campustrade/OrderPolicyTest.java
++++ b/src/test/java/cn/campustrade/OrderPolicyTest.java
+@@ -4,6 +4,10 @@
+ import cn.campustrade.model.TradeOrder;
+ import cn.campustrade.order.OrderPolicy;
+ import org.junit.jupiter.api.*;
++import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.CsvSource;
++import org.junit.jupiter.params.provider.ValueSource;
++
+ import static cn.campustrade.order.OrderPolicy.Action.*;
+ import static org.junit.jupiter.api.Assertions.*;
+ 
+@@ -31,11 +35,50 @@
+         assertEquals("COMPLETED", OrderPolicy.next(order, COMPLETE, 1, false, 120));
+     }
+ 
+-    @Test void adminCannotReopenFinalOrders() {
+-        assertEquals("CANCELLED", OrderPolicy.next(order, CANCEL, 3, true, 1));
+-        for (var state : new String[]{"CANCELLED", "COMPLETED", "EXPIRED"}) {
+-            order.status = state;
+-            assertThrows(Problem.class, () -> OrderPolicy.next(order, CANCEL, 3, true, 1));
+-        }
++    // 1 是买家，2 是卖家。同一位第三人 3 在管理入口有取消权限，在普通入口没有。
++    @ParameterizedTest(name = "允许取消 {0}, actor={1}, admin={2}")
++    @CsvSource(textBlock = """
++            PENDING,  1, false
++            PENDING,  2, false
++            PENDING,  3, true
++            ACCEPTED, 1, false
++            ACCEPTED, 2, false
++            ACCEPTED, 3, true
++            """)
++    void participantsOrAdminMayCancelOpenOrders(String state, long actor, boolean admin) {
++        order.status = state;
++        assertEquals("CANCELLED", OrderPolicy.next(order, CANCEL, actor, admin, 50));
++        // 规则只计算目标状态，服务层还要用原状态做条件更新。
++        assertEquals(state, order.status);
++    }
++
++    @ParameterizedTest(name = "无关用户取消 {0} 时优先拒绝权限")
++    @ValueSource(strings = {"PENDING", "ACCEPTED", "COMPLETED", "CANCELLED", "EXPIRED"})
++    void outsiderIsForbiddenRegardlessOfOrderState(String state) {
++        order.status = state;
++        Problem error = assertThrows(Problem.class, () -> OrderPolicy.next(order, CANCEL, 3, false, 50));
++        assertEquals(403, error.status);
++        assertEquals("FORBIDDEN", error.code);
++        assertEquals(state, order.status);
++    }
++
++    @ParameterizedTest(name = "终态拒绝取消 {0}, actor={1}, admin={2}")
++    @CsvSource(textBlock = """
++            COMPLETED, 1, false
++            COMPLETED, 2, false
++            COMPLETED, 3, true
++            CANCELLED, 1, false
++            CANCELLED, 2, false
++            CANCELLED, 3, true
++            EXPIRED,   1, false
++            EXPIRED,   2, false
++            EXPIRED,   3, true
++            """)
++    void participantsAndAdminCannotCancelFinalOrders(String state, long actor, boolean admin) {
++        order.status = state;
++        Problem error = assertThrows(Problem.class, () -> OrderPolicy.next(order, CANCEL, actor, admin, 50));
++        assertEquals(409, error.status);
++        assertEquals("CONFLICT", error.code);
++        assertEquals(state, order.status);
+     }
+ }

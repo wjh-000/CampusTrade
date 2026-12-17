@@ -1,0 +1,120 @@
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -49,6 +49,7 @@
+         if (e instanceof MethodArgumentTypeMismatchException mismatch
+                 && mismatch.getParameter().hasParameterAnnotation(RequestParam.class)) {
+             if (mismatch.getRequiredType() == boolean.class && "selling".equals(mismatch.getName())) {
++                TraceFilter.markInvalidSelling(request);
+                 return reply(400, "INVALID", SELLING_HINT);
+             }
+             if (mismatch.getRequiredType() == int.class) {
+--- a/src/main/java/cn/campustrade/common/TraceFilter.java
++++ b/src/main/java/cn/campustrade/common/TraceFilter.java
+@@ -18,6 +18,7 @@
+ @Order(-200)
+ class TraceFilter extends OncePerRequestFilter {
+     private static final Logger log = LoggerFactory.getLogger(TraceFilter.class);
++    private static final String INVALID_SELLING = TraceFilter.class.getName() + ".invalidSelling";
+     private final long slowRequestMs;
+     private final LongSupplier nanoTime;
+ 
+@@ -58,8 +59,14 @@
+         }
+     }
+ 
++    // 标志只存于当前请求，不传递用户填写的值，也不另写一条日志。
++    static void markInvalidSelling(HttpServletRequest request) {
++        request.setAttribute(INVALID_SELLING, Boolean.TRUE);
++    }
++
+     private static String rejectionSuffix(HttpServletRequest request) {
+-        // 只接收异常处理器写入的枚举，绝不从查询字符串或错误文案中取值。
++        // 只接收异常处理器写入的标志或枚举，不从查询字符串或错误文案中取值。
++        if (Boolean.TRUE.equals(request.getAttribute(INVALID_SELLING))) return " invalidField=selling";
+         Object page = request.getAttribute(PaginationProblem.Field.class.getName());
+         if (page instanceof PaginationProblem.Field field) return " invalidField=" + field.parameter;
+         Object price = request.getAttribute(SearchPriceProblem.Reason.class.getName());
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -393,21 +393,43 @@
+         assertRejectionLog(query, "priceError=" + reason);
+     }
+ 
++    @Test void logsOnlyRejectedSellingWithRequestId() throws Exception {
++        String auth = token("seller");
++        withAccessLog(entries -> {
++            var response = mvc.perform(get("/api/orders?selling=private-direction&invalidField=page")
++                            .header("Authorization", auth))
++                    .andExpect(status().isBadRequest()).andReturn().getResponse();
++            // 连续请求覆盖分页错误、其他布尔参数、客户端自带标记及未登录拦截。
++            mvc.perform(get("/api/orders?selling=true&page=private-page").header("Authorization", auth))
++                    .andExpect(status().isBadRequest());
++            mvc.perform(patch("/api/items/{id}?active=private-active", item.id).header("Authorization", auth))
++                    .andExpect(status().isBadRequest());
++            mvc.perform(get("/api/orders?selling=false&invalidField=selling").header("Authorization", auth))
++                    .andExpect(status().isOk());
++            mvc.perform(get("/api/orders?selling=private-anonymous")).andExpect(status().isUnauthorized());
++
++            assertEquals(5, entries.size());
++            String id = response.getHeader("X-Request-Id");
++            assertNotNull(id);
++            assertEquals(id, entries.get(0).getMDCPropertyMap().get("requestId"));
++            var expected = List.of(" invalidField=selling", " invalidField=page", "", "", "");
++            for (int i = 0; i < entries.size(); i++) {
++                String line = entries.get(i).getFormattedMessage();
++                assertEquals(expected.get(i), line.replaceFirst("^.* thresholdMs=\\d+", ""));
++                assertFalse(line.contains("private-") || line.contains("?") || line.contains(auth));
++            }
++        });
++    }
++
+     private void assertRejectionLog(String query, String marker) throws Exception {
+-        var logger = (Logger) LoggerFactory.getLogger("cn.campustrade.common.TraceFilter");
+-        var oldLevel = logger.getLevel();
+-        var captured = new ListAppender<ILoggingEvent>();
+-        captured.start();
+-        logger.setLevel(Level.INFO);
+-        logger.addAppender(captured);
+-        try {
++        withAccessLog(entries -> {
+             mvc.perform(get("/api/items?" + query + "&q=private-query&priceError=private-marker"))
+                     .andExpect(status().isBadRequest());
+             // 同一线程连续处理其他错误和正常请求，标记不能残留，也不能由客户端指定。
+             mvc.perform(get("/api/items?sort=private-sort")).andExpect(status().isBadRequest());
+             mvc.perform(get("/api/items?min=private-price")).andExpect(status().isBadRequest());
+             mvc.perform(get("/api/items?priceError=REVERSED_RANGE")).andExpect(status().isOk());
+-            var lines = captured.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
++            var lines = entries.stream().map(ILoggingEvent::getFormattedMessage).toList();
+             assertEquals(4, lines.size());
+             for (int i = 0; i < lines.size(); i++) {
+                 String line = lines.get(i);
+@@ -415,6 +437,29 @@
+                 assertFalse(line.contains("private-") || line.contains("998817") || line.contains("776639"));
+                 assertFalse(line.contains("89123.45") || line.contains("78654.32"));
+             }
++        });
++    }
++
++    @FunctionalInterface
++    private interface AccessLogCheck {
++        void check(List<ILoggingEvent> entries) throws Exception;
++    }
++
++    private void withAccessLog(AccessLogCheck check) throws Exception {
++        var logger = (Logger) LoggerFactory.getLogger("cn.campustrade.common.TraceFilter");
++        var oldLevel = logger.getLevel();
++        var captured = new ListAppender<ILoggingEvent>() {
++            @Override protected void append(ILoggingEvent entry) {
++                // 在请求结束、MDC 清除编号前保存日志现场。
++                entry.prepareForDeferredProcessing();
++                super.append(entry);
++            }
++        };
++        captured.start();
++        logger.setLevel(Level.INFO);
++        logger.addAppender(captured);
++        try {
++            check.check(captured.list);
+         } finally {
+             logger.detachAppender(captured);
+             logger.setLevel(oldLevel);

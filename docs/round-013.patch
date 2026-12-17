@@ -1,0 +1,59 @@
+--- a/compose.yaml
++++ b/compose.yaml
+@@ -40,6 +40,8 @@
+     ports:
+       - "127.0.0.1:${APP_PORT:-18081}:18081"
+     environment:
++      # 只传递外部设置的期限。未设置时由 application.yml 提供默认值。
++      TRADE_EXPIRE_MINUTES:
+       DB_HOST: mysql
+       DB_PASSWORD: ${DB_PASSWORD}
+       REDIS_HOST: redis
+--- /dev/null
++++ b/scripts/check_compose_expiry.py
+@@ -0,0 +1,45 @@
++"""离线核对接单期限。只调用 docker compose config，不启动服务或读取项目 .env。"""
++import json
++import os
++import subprocess
++from pathlib import Path
++from tempfile import TemporaryDirectory
++
++KEY = "TRADE_EXPIRE_MINUTES"
++ROOT = Path(__file__).resolve().parents[1]
++
++
++def resolve(directory: Path, file_value: str | None, shell_value: str | None) -> str | None:
++    # 复制 Compose 文件到临时目录后，只提供测试用配置，避免带入开发机的部署参数。
++    env = {k: v for k, v in os.environ.items() if k != KEY and not k.startswith("COMPOSE_")}
++    for name in ("MYSQL_ROOT_PASSWORD", "DB_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD"):
++        env[name] = "test-placeholder"
++    if shell_value is not None:
++        env[KEY] = shell_value
++    line = "" if file_value is None else f"{KEY}={file_value}\n"
++    (directory / ".env").write_text(line, encoding="utf-8")
++    raw = subprocess.check_output(
++        ["docker", "compose", "-p", "campustrade-check", "-f", "compose.yaml", "config", "--format", "json"],
++        cwd=directory, env=env, timeout=30,
++    )
++    services = json.loads(raw)["services"]
++    for name in ("mysql", "redis"):
++        if KEY in services[name]["environment"]:
++            raise AssertionError(f"{name} 不应收到接单期限")
++    return services["app"]["environment"].get(KEY)
++
++
++if __name__ == "__main__":
++    # 未设置和显式空字符串是两种输入。只验证传递，正整数校验由应用负责。
++    cases = [
++        (None, None, None), ("5", None, "5"), (None, "7", "7"), ("5", "1", "1"),
++        (None, "0", "0"), ("-1", None, "-1"), ("", None, ""),
++    ]
++    with TemporaryDirectory() as temp:
++        work = Path(temp)
++        (work / "compose.yaml").write_bytes((ROOT / "compose.yaml").read_bytes())
++        for file_value, shell_value, expected in cases:
++            actual = resolve(work, file_value, shell_value)
++            if actual != expected:
++                raise AssertionError(f"{KEY} 期望 {expected!r}，实际 {actual!r}")
++    print(f"PASS {len(cases)} Compose expiry checks")

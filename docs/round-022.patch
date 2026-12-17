@@ -1,0 +1,74 @@
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -19,6 +19,7 @@
+ class Errors {
+     private static final Logger log = LoggerFactory.getLogger(Errors.class);
+     private static final String QUANTITY_HINT = "购买数量请填写 1 到 99 之间的整数";
++    private static final String SELLING_HINT = "订单方向（selling）请填写 false（我买到的）或 true（我卖出的）";
+ 
+     @ExceptionHandler(Exception.class)
+     ResponseEntity<Api<Void>> handle(Exception e, HttpServletRequest request) {
+@@ -44,12 +45,16 @@
+                 && mapping.getPath().stream().anyMatch(ref -> "quantity".equals(ref.getFieldName()))) {
+             return reply(400, "INVALID", QUANTITY_HINT);
+         }
+-        // 查询参数转换失败时尚未进入 Api.page。只识别分页字段，不回显输入或异常文本。
++        // 参数转换失败时还没进入控制器。按参数来源、类型和名称匹配，不回显原始输入。
+         if (e instanceof MethodArgumentTypeMismatchException mismatch
+-                && mismatch.getRequiredType() == int.class
+                 && mismatch.getParameter().hasParameterAnnotation(RequestParam.class)) {
+-            for (var field : PaginationProblem.Field.values()) {
+-                if (field.parameter.equals(mismatch.getName())) return invalidPagination(request, field);
++            if (mismatch.getRequiredType() == boolean.class && "selling".equals(mismatch.getName())) {
++                return reply(400, "INVALID", SELLING_HINT);
++            }
++            if (mismatch.getRequiredType() == int.class) {
++                for (var field : PaginationProblem.Field.values()) {
++                    if (field.parameter.equals(mismatch.getName())) return invalidPagination(request, field);
++                }
+             }
+         }
+         if (e instanceof HttpMessageNotReadableException || e instanceof ConstraintViolationException
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -330,6 +330,40 @@
+                 .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+     }
+ 
++    @ParameterizedTest
++    @ValueSource(strings = {"buyer", "2", " ", "private-direction-42"})
++    void invalidSellingExplainsBothOrderViews(String value) throws Exception {
++        mvc.perform(get("/api/orders").header("Authorization", token("buyer")).param("selling", value))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.code").value("INVALID"))
++                .andExpect(jsonPath("$.message").value("订单方向（selling）请填写 false（我买到的）或 true（我卖出的）"))
++                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
++    }
++
++    @ParameterizedTest
++    @CsvSource({", false", "'', false", "false, false", "true, true"})
++    void sellingKeepsDefaultAndExplicitViews(String value, boolean selling) throws Exception {
++        // 同一账号先买后卖，核对实际订单编号，避免两个空列表掩盖方向错误。
++        var bought = service.place(buyer, request());
++        var other = catalog.save(buyer, null, form(1, null));
++        var sold = service.place(seller, new OrderService.Checkout(
++                other.id, 1, other.price, UUID.randomUUID().toString()));
++        var query = get("/api/orders").header("Authorization", token("buyer")).param("size", "1");
++        if (value != null) query.param("selling", value);
++        mvc.perform(query).andExpect(status().isOk())
++                .andExpect(jsonPath("$.data.rows[0].id").value(selling ? sold.id : bought.id));
++    }
++
++    @Test void sellingHintDoesNotReplaceOtherParameterErrors() throws Exception {
++        String auth = token("seller");
++        mvc.perform(patch("/api/items/{id}", item.id).header("Authorization", auth).param("active", "buyer"))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.message").value("请检查字段名称、格式和参数范围"));
++        mvc.perform(get("/api/orders").header("Authorization", auth).param("selling", "true").param("page", "x"))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.message").value("页码（page）请填写 1 到 10000 之间的整数"));
++    }
++
+     @Test void paginationHintsKeepDefaultsAndOtherErrors() throws Exception {
+         mvc.perform(get("/api/items").param("page", "").param("size", ""))
+                 .andExpect(status().isOk())

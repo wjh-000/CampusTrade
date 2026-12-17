@@ -1,0 +1,20 @@
+{
+  "name": "campustrade-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "vue": "3.5.27",
+    "lucide-vue-next": "0.562.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1",
+    "typescript": "~5.9.3",
+    "vue-tsc": "^3.2.4",
+    "@vitejs/plugin-vue": "^5.2.4"
+  }
+}

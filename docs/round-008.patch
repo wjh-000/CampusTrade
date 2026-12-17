@@ -1,0 +1,77 @@
+--- a/src/main/java/cn/campustrade/common/Api.java
++++ b/src/main/java/cn/campustrade/common/Api.java
+@@ -15,11 +15,16 @@
+ 
+     public record Page<T>(List<T> rows, long total, int page, int size) {}
+ 
++    private static final int MAX_PAGE = 10_000;
++    private static final int MAX_SIZE = 50;
++    // 与 Errors 共享提示，让格式错误和数值越界都能指出具体字段及允许的范围。
++    static final String PAGE_HINT = "页码（page）请填写 1 到 " + MAX_PAGE + " 之间的整数";
++    static final String SIZE_HINT = "每页条数（size）请填写 1 到 " + MAX_SIZE + " 之间的整数";
++
+     public static <T> Page<T> page(int page, int size, Supplier<Long> count,
+                                    java.util.function.Function<String, List<T>> query) {
+-        if (page < 1 || page > 10000 || size < 1 || size > 50) {
+-            throw Problem.bad("页码为 1–10000，每页最多 50 条");
+-        }
++        if (page < 1 || page > MAX_PAGE) throw Problem.bad(PAGE_HINT);
++        if (size < 1 || size > MAX_SIZE) throw Problem.bad(SIZE_HINT);
+         int offset = (page - 1) * size;
+         long total = count.get();
+         // 没有匹配项或已经翻过最后一页。保留真实总数，省去本次列表查询。
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -38,6 +38,13 @@
+                 && mapping.getPath().stream().anyMatch(ref -> "quantity".equals(ref.getFieldName()))) {
+             return reply(400, "INVALID", QUANTITY_HINT);
+         }
++        // 查询参数转换失败时尚未进入 Api.page。只识别分页字段，不回显输入或异常文本。
++        if (e instanceof MethodArgumentTypeMismatchException mismatch
++                && mismatch.getRequiredType() == int.class
++                && mismatch.getParameter().hasParameterAnnotation(RequestParam.class)) {
++            if ("page".equals(mismatch.getName())) return reply(400, "INVALID", Api.PAGE_HINT);
++            if ("size".equals(mismatch.getName())) return reply(400, "INVALID", Api.SIZE_HINT);
++        }
+         if (e instanceof HttpMessageNotReadableException || e instanceof ConstraintViolationException
+                 || e instanceof MethodArgumentTypeMismatchException) {
+             return reply(400, "INVALID", "请检查字段名称、格式和参数范围");
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -155,6 +155,36 @@
+         }
+     }
+ 
++    @ParameterizedTest
++    @ValueSource(strings = {"abc", "1.0", "2147483648", "0", "10001"})
++    void invalidPageIdentifiesTheField(String value) throws Exception {
++        assertPaginationError("page", value, "页码（page）请填写 1 到 10000 之间的整数");
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"xyz", "1.9", "2147483648", "0", "51"})
++    void invalidSizeIdentifiesTheField(String value) throws Exception {
++        assertPaginationError("size", value, "每页条数（size）请填写 1 到 50 之间的整数");
++    }
++
++    private void assertPaginationError(String field, String value, String hint) throws Exception {
++        mvc.perform(get("/api/items").param(field, value))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.code").value("INVALID"))
++                .andExpect(jsonPath("$.message").value(hint))
++                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
++    }
++
++    @Test void paginationHintsKeepDefaultsAndOtherErrors() throws Exception {
++        mvc.perform(get("/api/items").param("page", "").param("size", ""))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.data.page").value(1))
++                .andExpect(jsonPath("$.data.size").value(8));
++        mvc.perform(get("/api/items").param("sort", "unknown"))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.message").value("请检查字段名称、格式和参数范围"));
++    }
++
+     @Test void badInputsAndUnknownImages() throws Exception {
+         mvc.perform(get("/api/items?size=100")).andExpect(status().isBadRequest());
+         mvc.perform(get("/api/items?min=50&max=1")).andExpect(status().isBadRequest());

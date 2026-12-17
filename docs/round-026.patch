@@ -1,0 +1,214 @@
+--- a/README.md
++++ b/README.md
+@@ -72,6 +72,21 @@
+ 
+ 命令行 `--trade.scan-ms=5000` 优先于环境变量。请直接写毫秒数，避免写成 `5s`、小数、空值、0 或负数。修改后需要重新启动。演示结束后按 Ctrl+C 并关闭这个临时窗口，使用未设置上述变量和命令行参数的新窗口启动即可恢复默认值。
+ 
++### 调整每轮处理的超时订单数
++
++直接运行 JAR 时，可用环境变量 `TRADE_EXPIRY_BATCH_SIZE` 设置每轮最多读取的已到期订单数。默认 100，范围 1 到 1000，单位是笔。上限用于限制单次读取量。空值、小数、文字或超出范围的值会让应用启动失败。
++
++在新的 PowerShell 窗口执行下面的命令，启动独立的内存演示库。这里每轮最多取 2 笔，卖家有 1 分钟接单，后台每次检查结束后等 10 秒。
++
++```powershell
++$env:TRADE_EXPIRY_BATCH_SIZE='2'
++java -jar campus-trade.jar --server.port=18089 --spring.profiles.active=local --trade.expire-minutes=1 --trade.scan-ms=10000 "--spring.datasource.url=jdbc:h2:mem:batch;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
++```
++
++打开 [临时市集](http://127.0.0.1:18089/)，用买家账号连续预订三件不同的商品，让卖家暂不接单。若同一轮扫描时三笔都已到期，先处理截止时间最早的两笔，另一笔留到下轮。若下单时间相隔较长，它们可能在不同轮次到期。减小批量不会延长卖家的接单时间，但大量订单同时到期时，库存可能需要更久才能全部归还。
++
++命令行 `--trade.expiry.batch-size=2` 优先于环境变量 `TRADE_EXPIRY_BATCH_SIZE`。修改后需要重启。按 Ctrl+C 结束临时进程，新开窗口并移除这两处设置后再启动，即可恢复默认批量。当前 Compose 清单尚未传递该变量。
++
+ ## MySQL 8 + Redis
+ 
+ **Docker Compose**　启动 Docker Desktop 后在本目录用 PowerShell 运行下列命令。脚本用随机值创建本机 .env，仅首次运行需要。不要上传 .env。Compose 单独使用 MySQL 数据卷，默认不公开数据库和缓存端口。
+--- /dev/null
++++ b/src/main/java/cn/campustrade/config/ExpirySettings.java
+@@ -0,0 +1,14 @@
++package cn.campustrade.config;
++
++import jakarta.validation.constraints.Max;
++import jakarta.validation.constraints.Min;
++import org.springframework.boot.context.properties.ConfigurationProperties;
++import org.springframework.validation.annotation.Validated;
++
++/** 限制每次扫描读取的订单数，避免一次加载过多编号。接单期限和扫描间隔仍由 OrderTiming 管理。 */
++@Validated
++@ConfigurationProperties(prefix = "trade.expiry")
++public record ExpirySettings(
++        @Min(value = 1, message = "超时订单批量不能小于 1")
++        @Max(value = 1000, message = "超时订单批量不能超过 1000")
++        int batchSize) {}
+--- a/src/main/java/cn/campustrade/config/ProfileGuard.java
++++ b/src/main/java/cn/campustrade/config/ProfileGuard.java
+@@ -7,7 +7,7 @@
+ import org.springframework.core.env.Environment;
+ 
+ @Configuration(proxyBeanMethods = false)
+-@EnableConfigurationProperties(OrderTiming.class)
++@EnableConfigurationProperties({OrderTiming.class, ExpirySettings.class})
+ public class ProfileGuard {
+ 
+     // 读取合并后的配置，在创建数据源和执行 schema.sql 前拦截错误组合。
+--- a/src/main/java/cn/campustrade/order/ExpiryJob.java
++++ b/src/main/java/cn/campustrade/order/ExpiryJob.java
+@@ -1,6 +1,7 @@
+ package cn.campustrade.order;
+ 
+ import cn.campustrade.common.Problem;
++import cn.campustrade.config.ExpirySettings;
+ import cn.campustrade.mapper.TradeOrderMapper;
+ import cn.campustrade.model.TradeOrder;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+@@ -13,17 +14,21 @@
+     private static final Logger log = LoggerFactory.getLogger(ExpiryJob.class);
+     private final TradeOrderMapper orders;
+     private final OrderService service;
++    private final int batchSize;
+ 
+-    public ExpiryJob(TradeOrderMapper orders, OrderService service) {
++    public ExpiryJob(TradeOrderMapper orders, OrderService service, ExpirySettings settings) {
+         this.orders = orders;
+         this.service = service;
++        this.batchSize = settings.batchSize();
+     }
+ 
+     @Scheduled(fixedDelayString="${trade.scan-ms}", initialDelayString="${trade.scan-ms}")
+     public void sweep() {
+         long now = System.currentTimeMillis();
+         var batch = orders.selectList(new QueryWrapper<TradeOrder>().select("id")
+-                .eq("status", "PENDING").le("expires_at", now).orderByAsc("expires_at").last("LIMIT 100"));
++                .eq("status", "PENDING").le("expires_at", now).orderByAsc("expires_at")
++                // 只追加启动时验证过的整数，不能直接拼接外部输入。
++                .last("LIMIT " + batchSize));
+         for (var order : batch) {
+             try {
+                 service.expire(order.id, now);
+--- a/src/main/resources/application.yml
++++ b/src/main/resources/application.yml
+@@ -35,6 +35,9 @@
+   expire-minutes: ${TRADE_EXPIRE_MINUTES:30}
+   # 首次扫描的等待时间和每次扫描结束后的间隔，单位为毫秒。不会改变订单截止时间。
+   scan-ms: ${TRADE_SCAN_MS:30000}
++  expiry:
++    # 每轮最多读取 1 到 1000 笔已到期的待接单订单，剩余订单留待下一轮处理。
++    batch-size: ${TRADE_EXPIRY_BATCH_SIZE:100}
+   # API 请求耗时达到此毫秒数时记录 WARN，仅用于排查，不会中断请求。
+   slow-request-ms: ${SLOW_REQUEST_MS:500}
+ logging:
+--- a/src/test/java/cn/campustrade/ProfileIsolationTest.java
++++ b/src/test/java/cn/campustrade/ProfileIsolationTest.java
+@@ -1,7 +1,8 @@
+ package cn.campustrade;
+ 
++import cn.campustrade.config.ExpirySettings;
++import cn.campustrade.config.OrderTiming;
+ import cn.campustrade.config.ProfileGuard;
+-import cn.campustrade.config.OrderTiming;
+ import org.junit.jupiter.api.Test;
+ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.ValueSource;
+@@ -115,6 +116,41 @@
+     }
+ 
+     @ParameterizedTest
++    @ValueSource(strings = {"local", "mysql"})
++    void expiryBatchIsIndependentOfTiming(String profile) {
++        var selected = runner.withPropertyValues("spring.profiles.active=" + profile);
++        for (int size : new int[]{1, 1000}) {
++            selected.withPropertyValues("TRADE_EXPIRY_BATCH_SIZE=" + size).run(context -> {
++                assertThat(context).hasNotFailed();
++                assertThat(context.getBean(ExpirySettings.class).batchSize()).isEqualTo(size);
++                assertThat(context.getBean(OrderTiming.class)).isEqualTo(new OrderTiming(30, 30_000L));
++            });
++        }
++        selected.withPropertyValues("TRADE_EXPIRE_MINUTES=1", "TRADE_SCAN_MS=5000").run(context -> {
++            assertThat(context).hasNotFailed();
++            assertThat(context.getBean(ExpirySettings.class).batchSize()).isEqualTo(100);
++        });
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"0", "-1", "1001"})
++    void expiryBatchRejectsOutOfRangeValues(String value) {
++        runner.withPropertyValues("TRADE_EXPIRY_BATCH_SIZE=" + value).run(context -> {
++            assertThat(context).hasFailed();
++            assertThat(context.getStartupFailure()).hasStackTraceContaining("超时订单批量不能");
++        });
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"", "1.5", "abc", "2147483648"})
++    void expiryBatchRejectsInvalidIntegers(String value) {
++        runner.withPropertyValues("TRADE_EXPIRY_BATCH_SIZE=" + value).run(context -> {
++            assertThat(context).hasFailed();
++            assertThat(context.getStartupFailure()).hasStackTraceContaining("trade.expiry.batch-size");
++        });
++    }
++
++    @ParameterizedTest
+     @ValueSource(strings = {"myslq", "local,mysql", "mysql,local"})
+     void requireOneDatabaseProfile(String profiles) {
+         runner.withPropertyValues("spring.profiles.active=" + profiles).run(context -> {
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -30,6 +30,7 @@
+ import org.springframework.scheduling.config.FixedDelayTask;
+ import org.springframework.scheduling.config.ScheduledTaskHolder;
+ import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.transaction.annotation.Transactional;
+ import org.springframework.transaction.support.TransactionTemplate;
+ import java.math.BigDecimal;
+ import java.util.*;
+@@ -41,7 +42,8 @@
+ 
+ @SpringBootTest(properties = {
+         "spring.datasource.url=jdbc:h2:mem:ct;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+-        "spring.profiles.active=local", "trade.expire-minutes=7", "trade.scan-ms=600000", "logging.level.root=WARN"})
++        "spring.profiles.active=local", "trade.expire-minutes=7", "trade.scan-ms=600000",
++        "trade.expiry.batch-size=2", "logging.level.root=WARN"})
+ @AutoConfigureMockMvc
+ class CampusIntegrationTest {
+     @Autowired MockMvc mvc;
+@@ -259,6 +261,7 @@
+                 () -> assertTrue(conflict.contains("尚未接单") && conflict.contains("重复确认"), conflict));
+     }
+ 
++    @Transactional // 回滚这笔已到期的待接单订单，避免占用其他测试的扫描名额。
+     @Test void expiredAcceptMatchesDocumentedConflict() throws Exception {
+         var order = service.place(buyer, request());
+         // 只改当前测试订单的截止时间，模拟定时任务还没扫描到的待接单订单。
+@@ -591,6 +594,33 @@
+         assertThrows(Problem.class, () -> service.place(buyer,
+                 new OrderService.Checkout(item.id, 2, item.price, first.requestId())));
+         assertEquals(2, notices.selectCount(new QueryWrapper<Notice>().eq("order_id", placed.id)));
++    }
++
++    @Test void expiryBatchLeavesRemainingOrdersForNextSweep() {
++        item = catalog.save(seller, null, form(4, null));
++        var third = service.place(buyer, request());
++        var first = service.place(buyer, request());
++        var second = service.place(buyer, request());
++        var future = service.place(buyer, request());
++        // 让最先创建的订单最后到期，验证按截止时间取前两笔，保留第四笔原期限。
++        assertEquals(1, jdbc.update("UPDATE trade_order SET expires_at=3 WHERE id=?", third.id));
++        assertEquals(1, jdbc.update("UPDATE trade_order SET expires_at=1 WHERE id=?", first.id));
++        assertEquals(1, jdbc.update("UPDATE trade_order SET expires_at=2 WHERE id=?", second.id));
++        assertEquals(0, items.selectById(item.id).stock);
++
++        job.sweep();
++        assertEquals("EXPIRED", orders.selectById(first.id).status);
++        assertEquals("EXPIRED", orders.selectById(second.id).status);
++        assertEquals("PENDING", orders.selectById(third.id).status);
++        assertEquals(2, items.selectById(item.id).stock);
++
++        job.sweep();
++        assertEquals("EXPIRED", orders.selectById(third.id).status);
++        assertEquals(3, items.selectById(item.id).stock);
++        job.sweep();
++        assertEquals(3, items.selectById(item.id).stock);
++        assertEquals("PENDING", orders.selectById(future.id).status);
++        assertEquals(future.expiresAt, orders.selectById(future.id).expiresAt);
+     }
+ 
+     @Test void timeoutRestoresOnceAndKeepsOfflineState() {

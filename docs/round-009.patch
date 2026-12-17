@@ -1,0 +1,170 @@
+--- a/src/main/java/cn/campustrade/common/Api.java
++++ b/src/main/java/cn/campustrade/common/Api.java
+@@ -17,14 +17,14 @@
+ 
+     private static final int MAX_PAGE = 10_000;
+     private static final int MAX_SIZE = 50;
+-    // 与 Errors 共享提示，让格式错误和数值越界都能指出具体字段及允许的范围。
++    // 由 PaginationProblem.Field 共享提示，让格式错误和数值越界使用同一份范围说明。
+     static final String PAGE_HINT = "页码（page）请填写 1 到 " + MAX_PAGE + " 之间的整数";
+     static final String SIZE_HINT = "每页条数（size）请填写 1 到 " + MAX_SIZE + " 之间的整数";
+ 
+     public static <T> Page<T> page(int page, int size, Supplier<Long> count,
+                                    java.util.function.Function<String, List<T>> query) {
+-        if (page < 1 || page > MAX_PAGE) throw Problem.bad(PAGE_HINT);
+-        if (size < 1 || size > MAX_SIZE) throw Problem.bad(SIZE_HINT);
++        if (page < 1 || page > MAX_PAGE) throw new PaginationProblem(PaginationProblem.Field.PAGE);
++        if (size < 1 || size > MAX_SIZE) throw new PaginationProblem(PaginationProblem.Field.SIZE);
+         int offset = (page - 1) * size;
+         long total = count.get();
+         // 没有匹配项或已经翻过最后一页。保留真实总数，省去本次列表查询。
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -2,6 +2,7 @@
+ 
+ import com.fasterxml.jackson.databind.JsonMappingException;
+ import jakarta.validation.ConstraintViolationException;
++import jakarta.servlet.http.HttpServletRequest;
+ import org.slf4j.*;
+ import org.springframework.dao.DuplicateKeyException;
+ import org.springframework.http.ResponseEntity;
+@@ -20,7 +21,8 @@
+     private static final String QUANTITY_HINT = "购买数量请填写 1 到 99 之间的整数";
+ 
+     @ExceptionHandler(Exception.class)
+-    ResponseEntity<Api<Void>> handle(Exception e) {
++    ResponseEntity<Api<Void>> handle(Exception e, HttpServletRequest request) {
++        if (e instanceof PaginationProblem p) return invalidPagination(request, p.field);
+         if (e instanceof Problem p) return reply(p.status, p.code, p.getMessage());
+         if (e instanceof AccessDeniedException) return reply(403, "FORBIDDEN", "没有操作权限");
+         if (e instanceof DuplicateKeyException) return reply(409, "DUPLICATE", "记录已存在，请检查后重试");
+@@ -42,8 +44,9 @@
+         if (e instanceof MethodArgumentTypeMismatchException mismatch
+                 && mismatch.getRequiredType() == int.class
+                 && mismatch.getParameter().hasParameterAnnotation(RequestParam.class)) {
+-            if ("page".equals(mismatch.getName())) return reply(400, "INVALID", Api.PAGE_HINT);
+-            if ("size".equals(mismatch.getName())) return reply(400, "INVALID", Api.SIZE_HINT);
++            for (var field : PaginationProblem.Field.values()) {
++                if (field.parameter.equals(mismatch.getName())) return invalidPagination(request, field);
++            }
+         }
+         if (e instanceof HttpMessageNotReadableException || e instanceof ConstraintViolationException
+                 || e instanceof MethodArgumentTypeMismatchException) {
+@@ -54,6 +57,12 @@
+         return reply(500, "INTERNAL", "暂时无法处理，请凭请求编号排查");
+     }
+ 
++    private ResponseEntity<Api<Void>> invalidPagination(HttpServletRequest request, PaginationProblem.Field field) {
++        // 只标记当前请求，统一由 TraceFilter 在请求结束时记录一次。
++        request.setAttribute(PaginationProblem.Field.class.getName(), field);
++        return reply(400, "INVALID", field.hint);
++    }
++
+     private ResponseEntity<Api<Void>> reply(int status, String code, String message) {
+         return ResponseEntity.status(status).body(Api.error(code, message));
+     }
+--- /dev/null
++++ b/src/main/java/cn/campustrade/common/PaginationProblem.java
+@@ -0,0 +1,24 @@
++package cn.campustrade.common;
++
++/** 用固定字段标识传递分页错误，不依赖中文提示，也不携带用户提交的值。 */
++final class PaginationProblem extends Problem {
++    enum Field {
++        PAGE("page", Api.PAGE_HINT),
++        SIZE("size", Api.SIZE_HINT);
++
++        final String parameter;
++        final String hint;
++
++        Field(String parameter, String hint) {
++            this.parameter = parameter;
++            this.hint = hint;
++        }
++    }
++
++    final Field field;
++
++    PaginationProblem(Field field) {
++        super(400, "INVALID", field.hint);
++        this.field = field;
++    }
++}
+--- a/src/main/java/cn/campustrade/common/TraceFilter.java
++++ b/src/main/java/cn/campustrade/common/TraceFilter.java
+@@ -47,11 +47,15 @@
+                 if (request.getRequestURI().startsWith("/api/")) {
+                     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nanoTime.getAsLong() - start);
+                     boolean slow = elapsedMs >= slowRequestMs;
++                    // 只接收异常处理器写入的枚举，绝不从查询字符串或错误文案中取值。
++                    Object rejected = request.getAttribute(PaginationProblem.Field.class.getName());
++                    String suffix = rejected instanceof PaginationProblem.Field field
++                            ? " invalidField=" + field.parameter : "";
+                     // 每次请求只写一条访问日志，方便按事件名称筛选且不重复计数。
+                     log.atLevel(slow ? Level.WARN : Level.INFO)
+-                            .log("event={} method={} path={} status={} durationMs={} thresholdMs={}",
++                            .log("event={} method={} path={} status={} durationMs={} thresholdMs={}{}",
+                                     slow ? "slow_request" : "request", request.getMethod(),
+-                                    request.getRequestURI(), response.getStatus(), elapsedMs, slowRequestMs);
++                                    request.getRequestURI(), response.getStatus(), elapsedMs, slowRequestMs, suffix);
+                 }
+             }
+         }
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -5,12 +5,18 @@
+ import cn.campustrade.mapper.*;
+ import cn.campustrade.model.*;
+ import cn.campustrade.order.*;
++import ch.qos.logback.classic.Level;
++import ch.qos.logback.classic.Logger;
++import ch.qos.logback.classic.spi.ILoggingEvent;
++import ch.qos.logback.core.read.ListAppender;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+ import org.junit.jupiter.api.*;
+ import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.CsvSource;
+ import org.junit.jupiter.params.provider.ValueSource;
++import org.slf4j.LoggerFactory;
+ import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.boot.availability.ApplicationAvailability;
+ import org.springframework.boot.availability.AvailabilityChangeEvent;
+@@ -183,6 +189,36 @@
+         mvc.perform(get("/api/items").param("sort", "unknown"))
+                 .andExpect(status().isBadRequest())
+                 .andExpect(jsonPath("$.message").value("请检查字段名称、格式和参数范围"));
++    }
++
++    @ParameterizedTest
++    @CsvSource({"page=private-page,page", "size=private-size,size", "page=998817,page", "size=776639,size",
++            "page=0&size=51,page", "page=0&size=private-size,size"})
++    void logsOnlyTheRejectedPaginationField(String query, String field) throws Exception {
++        var logger = (Logger) LoggerFactory.getLogger("cn.campustrade.common.TraceFilter");
++        var oldLevel = logger.getLevel();
++        var captured = new ListAppender<ILoggingEvent>();
++        captured.start();
++        logger.setLevel(Level.INFO);
++        logger.addAppender(captured);
++        try {
++            mvc.perform(get("/api/items?" + query + "&q=private-query")).andExpect(status().isBadRequest());
++            // 同一测试线程连续发请求，检查上一次的字段没有污染其他错误或正常结果。
++            mvc.perform(get("/api/items?sort=private-sort")).andExpect(status().isBadRequest());
++            mvc.perform(get("/api/items")).andExpect(status().isOk());
++            var lines = captured.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
++            assertEquals(3, lines.size());
++            assertTrue(lines.get(0).endsWith(" invalidField=" + field));
++            assertFalse(lines.get(1).contains("invalidField="));
++            assertFalse(lines.get(2).contains("invalidField="));
++            for (String line : lines) {
++                assertFalse(line.contains("private-") || line.contains("998817") || line.contains("776639"));
++            }
++        } finally {
++            logger.detachAppender(captured);
++            logger.setLevel(oldLevel);
++            captured.stop();
++        }
+     }
+ 
+     @Test void badInputsAndUnknownImages() throws Exception {

@@ -1,0 +1,147 @@
+--- a/src/main/java/cn/campustrade/catalog/CatalogService.java
++++ b/src/main/java/cn/campustrade/catalog/CatalogService.java
+@@ -1,6 +1,7 @@
+ package cn.campustrade.catalog;
+ 
+ import cn.campustrade.common.*;
++import cn.campustrade.common.SearchPriceProblem.Reason;
+ import cn.campustrade.mapper.*;
+ import cn.campustrade.model.*;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+@@ -65,10 +66,10 @@
+         if (q.length() > MAX_KEYWORD_LENGTH) {
+             throw Problem.bad("搜索关键词长度不能超过 " + MAX_KEYWORD_LENGTH + "，请缩短后重试");
+         }
+-        if (min != null && min.signum() < 0) throw Problem.bad("最低价不能小于 0");
+-        if (max != null && max.signum() < 0) throw Problem.bad("最高价不能小于 0");
++        if (min != null && min.signum() < 0) throw new SearchPriceProblem(Reason.NEGATIVE_MIN);
++        if (max != null && max.signum() < 0) throw new SearchPriceProblem(Reason.NEGATIVE_MAX);
+         if (min != null && max != null && min.compareTo(max) > 0) {
+-            throw Problem.bad("最低价不能高于最高价，请调整其中一项");
++            throw new SearchPriceProblem(Reason.REVERSED_RANGE);
+         }
+     }
+ 
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -23,6 +23,10 @@
+     @ExceptionHandler(Exception.class)
+     ResponseEntity<Api<Void>> handle(Exception e, HttpServletRequest request) {
+         if (e instanceof PaginationProblem p) return invalidPagination(request, p.field);
++        if (e instanceof SearchPriceProblem price) {
++            // 标记仅随本次请求传递，响应继续由下面的通用业务异常分支生成。
++            request.setAttribute(SearchPriceProblem.Reason.class.getName(), price.reason);
++        }
+         if (e instanceof Problem p) return reply(p.status, p.code, p.getMessage());
+         if (e instanceof AccessDeniedException) return reply(403, "FORBIDDEN", "没有操作权限");
+         if (e instanceof DuplicateKeyException) return reply(409, "DUPLICATE", "记录已存在，请检查后重试");
+--- /dev/null
++++ b/src/main/java/cn/campustrade/common/SearchPriceProblem.java
+@@ -0,0 +1,23 @@
++package cn.campustrade.common;
++
++/** 搜索价格校验失败。页面使用中文提示，访问日志只使用固定枚举名。 */
++public final class SearchPriceProblem extends Problem {
++    public enum Reason {
++        NEGATIVE_MIN("最低价不能小于 0"),
++        NEGATIVE_MAX("最高价不能小于 0"),
++        REVERSED_RANGE("最低价不能高于最高价，请调整其中一项");
++
++        private final String hint;
++
++        Reason(String hint) {
++            this.hint = hint;
++        }
++    }
++
++    final Reason reason;
++
++    public SearchPriceProblem(Reason reason) {
++        super(400, "INVALID", reason.hint);
++        this.reason = reason;
++    }
++}
+--- a/src/main/java/cn/campustrade/common/TraceFilter.java
++++ b/src/main/java/cn/campustrade/common/TraceFilter.java
+@@ -47,17 +47,23 @@
+                 if (request.getRequestURI().startsWith("/api/")) {
+                     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nanoTime.getAsLong() - start);
+                     boolean slow = elapsedMs >= slowRequestMs;
+-                    // 只接收异常处理器写入的枚举，绝不从查询字符串或错误文案中取值。
+-                    Object rejected = request.getAttribute(PaginationProblem.Field.class.getName());
+-                    String suffix = rejected instanceof PaginationProblem.Field field
+-                            ? " invalidField=" + field.parameter : "";
+                     // 每次请求只写一条访问日志，方便按事件名称筛选且不重复计数。
+                     log.atLevel(slow ? Level.WARN : Level.INFO)
+                             .log("event={} method={} path={} status={} durationMs={} thresholdMs={}{}",
+                                     slow ? "slow_request" : "request", request.getMethod(),
+-                                    request.getRequestURI(), response.getStatus(), elapsedMs, slowRequestMs, suffix);
++                                    request.getRequestURI(), response.getStatus(), elapsedMs, slowRequestMs,
++                                    rejectionSuffix(request));
+                 }
+             }
+         }
+     }
++
++    private static String rejectionSuffix(HttpServletRequest request) {
++        // 只接收异常处理器写入的枚举，绝不从查询字符串或错误文案中取值。
++        Object page = request.getAttribute(PaginationProblem.Field.class.getName());
++        if (page instanceof PaginationProblem.Field field) return " invalidField=" + field.parameter;
++        Object price = request.getAttribute(SearchPriceProblem.Reason.class.getName());
++        if (price instanceof SearchPriceProblem.Reason reason) return " priceError=" + reason.name();
++        return "";
++    }
+ }
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -277,6 +277,22 @@
+     @CsvSource({"page=private-page,page", "size=private-size,size", "page=998817,page", "size=776639,size",
+             "page=0&size=51,page", "page=0&size=private-size,size"})
+     void logsOnlyTheRejectedPaginationField(String query, String field) throws Exception {
++        assertRejectionLog(query, "invalidField=" + field);
++    }
++
++    @ParameterizedTest
++    @CsvSource({
++            "min=-89123.45,NEGATIVE_MIN",
++            "max=-78654.32,NEGATIVE_MAX",
++            "min=89123.45&max=78654.32,REVERSED_RANGE",
++            "min=-89123.45&max=-78654.32,NEGATIVE_MIN",
++            "min=89123.45&max=-78654.32,NEGATIVE_MAX"
++    })
++    void logsOnlyTheRejectedSearchPriceRule(String query, String reason) throws Exception {
++        assertRejectionLog(query, "priceError=" + reason);
++    }
++
++    private void assertRejectionLog(String query, String marker) throws Exception {
+         var logger = (Logger) LoggerFactory.getLogger("cn.campustrade.common.TraceFilter");
+         var oldLevel = logger.getLevel();
+         var captured = new ListAppender<ILoggingEvent>();
+@@ -284,17 +300,19 @@
+         logger.setLevel(Level.INFO);
+         logger.addAppender(captured);
+         try {
+-            mvc.perform(get("/api/items?" + query + "&q=private-query")).andExpect(status().isBadRequest());
+-            // 同一测试线程连续发请求，检查上一次的字段没有污染其他错误或正常结果。
++            mvc.perform(get("/api/items?" + query + "&q=private-query&priceError=private-marker"))
++                    .andExpect(status().isBadRequest());
++            // 同一线程连续处理其他错误和正常请求，标记不能残留，也不能由客户端指定。
+             mvc.perform(get("/api/items?sort=private-sort")).andExpect(status().isBadRequest());
+-            mvc.perform(get("/api/items")).andExpect(status().isOk());
++            mvc.perform(get("/api/items?min=private-price")).andExpect(status().isBadRequest());
++            mvc.perform(get("/api/items?priceError=REVERSED_RANGE")).andExpect(status().isOk());
+             var lines = captured.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+-            assertEquals(3, lines.size());
+-            assertTrue(lines.get(0).endsWith(" invalidField=" + field));
+-            assertFalse(lines.get(1).contains("invalidField="));
+-            assertFalse(lines.get(2).contains("invalidField="));
+-            for (String line : lines) {
++            assertEquals(4, lines.size());
++            for (int i = 0; i < lines.size(); i++) {
++                String line = lines.get(i);
++                assertEquals(i == 0 ? " " + marker : "", line.replaceFirst("^.* thresholdMs=\\d+", ""));
+                 assertFalse(line.contains("private-") || line.contains("998817") || line.contains("776639"));
++                assertFalse(line.contains("89123.45") || line.contains("78654.32"));
+             }
+         } finally {
+             logger.detachAppender(captured);

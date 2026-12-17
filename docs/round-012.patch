@@ -1,0 +1,267 @@
+--- a/src/main/java/cn/campustrade/auth/AccountController.java
++++ b/src/main/java/cn/campustrade/auth/AccountController.java
+@@ -1,6 +1,7 @@
+ package cn.campustrade.auth;
+ 
+ import cn.campustrade.common.Api;
++import cn.campustrade.config.OrderTiming;
+ import cn.campustrade.mapper.AccountMapper;
+ import cn.campustrade.model.Account;
+ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+@@ -10,7 +11,6 @@
+ import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.security.core.annotation.AuthenticationPrincipal;
+ import org.springframework.web.bind.annotation.*;
+-import java.util.Map;
+ 
+ @Tag(name = "01 账户")
+ @RestController
+@@ -18,10 +18,12 @@
+ public class AccountController {
+     private final AccountService service;
+     private final AccountMapper users;
++    private final OrderTiming timing;
+ 
+-    public AccountController(AccountService service, AccountMapper users) {
++    public AccountController(AccountService service, AccountMapper users, OrderTiming timing) {
+         this.service = service;
+         this.users = users;
++        this.timing = timing;
+     }
+ 
+     public record Register(@NotNull @Pattern(regexp = "[a-zA-Z0-9_]{3,24}") String username,
+@@ -30,9 +32,12 @@
+     public record Login(@NotBlank @Size(max=32) String username, @NotBlank @Size(max=64) String password) {}
+     public record Profile(@NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus) {}
+ 
++    // 只返回页面需要的公开字段，不直接序列化整组运行配置。
++    public record PublicConfig(boolean demo, int expireMinutes) {}
++
+     @GetMapping("/config")
+-    public Api<?> config(@Value("${trade.seed}") boolean demo) {
+-        return Api.ok(Map.of("demo", demo));
++    public Api<PublicConfig> config(@Value("${trade.seed}") boolean demo) {
++        return Api.ok(new PublicConfig(demo, timing.expireMinutes()));
+     }
+ 
+     @PostMapping("/auth/register")
+--- /dev/null
++++ b/src/main/java/cn/campustrade/config/OrderTiming.java
+@@ -0,0 +1,16 @@
++package cn.campustrade.config;
++
++import jakarta.validation.constraints.Positive;
++import org.springframework.boot.context.properties.ConfigurationProperties;
++import org.springframework.validation.annotation.Validated;
++
++import java.time.Duration;
++
++/** 买家页面与下单服务共用同一份已校验的期限配置。 */
++@Validated
++@ConfigurationProperties(prefix = "trade")
++public record OrderTiming(@Positive(message = "接单期限必须为正整数（分钟）") int expireMinutes) {
++    public long ttlMillis() {
++        return Duration.ofMinutes(expireMinutes).toMillis();
++    }
++}
+--- a/src/main/java/cn/campustrade/config/ProfileGuard.java
++++ b/src/main/java/cn/campustrade/config/ProfileGuard.java
+@@ -1,11 +1,13 @@
+ package cn.campustrade.config;
+ 
+ import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
++import org.springframework.boot.context.properties.EnableConfigurationProperties;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
+ import org.springframework.core.env.Environment;
+ 
+ @Configuration(proxyBeanMethods = false)
++@EnableConfigurationProperties(OrderTiming.class)
+ public class ProfileGuard {
+ 
+     // 读取合并后的配置，在创建数据源和执行 schema.sql 前拦截错误组合。
+--- a/src/main/java/cn/campustrade/order/OrderService.java
++++ b/src/main/java/cn/campustrade/order/OrderService.java
+@@ -2,15 +2,14 @@
+ 
+ import cn.campustrade.catalog.MarketCache;
+ import cn.campustrade.common.*;
++import cn.campustrade.config.OrderTiming;
+ import cn.campustrade.mapper.*;
+ import cn.campustrade.model.*;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+ import jakarta.validation.constraints.*;
+-import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ import java.math.BigDecimal;
+-import java.time.Duration;
+ 
+ @Service
+ public class OrderService {
+@@ -22,13 +21,13 @@
+     private final long ttl;
+ 
+     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
+-                        NoticeMapper notices, MarketCache cache, @Value("${trade.expire-minutes}") long minutes) {
++                        NoticeMapper notices, MarketCache cache, OrderTiming timing) {
+         this.users = users;
+         this.orders = orders;
+         this.items = items;
+         this.notices = notices;
+         this.cache = cache;
+-        this.ttl = Duration.ofMinutes(minutes).toMillis();
++        this.ttl = timing.ttlMillis();
+     }
+ 
+     public record Checkout(@NotNull @Positive Long itemId, @Min(1) @Max(99) int quantity,
+--- a/src/main/resources/application.yml
++++ b/src/main/resources/application.yml
+@@ -31,7 +31,8 @@
+     path: /docs
+     tags-sorter: alpha
+ trade:
+-  expire-minutes: 30
++  # 单位是分钟，只影响新订单。临时演示可用 --trade.expire-minutes=1。
++  expire-minutes: ${TRADE_EXPIRE_MINUTES:30}
+   scan-ms: 30000
+   # API 请求耗时达到此毫秒数时记录 WARN，仅用于排查，不会中断请求。
+   slow-request-ms: ${SLOW_REQUEST_MS:500}
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -38,7 +38,7 @@
+ 
+ @SpringBootTest(properties = {
+         "spring.datasource.url=jdbc:h2:mem:ct;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+-        "spring.profiles.active=local", "trade.scan-ms=600000", "logging.level.root=WARN"})
++        "spring.profiles.active=local", "trade.expire-minutes=7", "trade.scan-ms=600000", "logging.level.root=WARN"})
+ @AutoConfigureMockMvc
+ class CampusIntegrationTest {
+     @Autowired MockMvc mvc;
+@@ -55,6 +55,15 @@
+     @Autowired JdbcTemplate jdbc;
+     long buyer, seller;
+     Item item;
++
++    @Test void publicExpiryMatchesNewOrder() throws Exception {
++        var response = mvc.perform(get("/api/config")).andExpect(status().isOk()).andReturn().getResponse();
++        JsonNode config = json.readTree(response.getContentAsByteArray()).path("data");
++        // 接口只公开演示开关与期限，不把服务器的其他配置输出给访客。
++        assertEquals(json.readTree("{\"demo\":true,\"expireMinutes\":7}"), config);
++        var order = service.place(buyer, request());
++        assertEquals(7 * 60_000L, order.expiresAt - order.createdAt);
++    }
+ 
+     @Test
+     void readinessFollowsStartupState(@Autowired ApplicationContext context,
+--- a/src/test/java/cn/campustrade/ProfileIsolationTest.java
++++ b/src/test/java/cn/campustrade/ProfileIsolationTest.java
+@@ -1,6 +1,7 @@
+ package cn.campustrade;
+ 
+ import cn.campustrade.config.ProfileGuard;
++import cn.campustrade.config.OrderTiming;
+ import org.junit.jupiter.api.Test;
+ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.ValueSource;
+@@ -46,6 +47,39 @@
+     }
+ 
+     @ParameterizedTest
++    @ValueSource(strings = {"local", "mysql"})
++    void expiryOverrideStaysInOneContext(String profile) {
++        var selected = runner.withPropertyValues("spring.profiles.active=" + profile);
++        selected.withPropertyValues("TRADE_EXPIRE_MINUTES=1").run(context -> {
++            assertThat(context).hasNotFailed();
++            assertThat(context.getBean(OrderTiming.class).ttlMillis()).isEqualTo(60_000L);
++        });
++        // 再建一个没有覆盖值的上下文，确认默认值没有被上一次演示改写。
++        selected.run(context -> {
++            assertThat(context).hasNotFailed();
++            assertThat(context.getBean(OrderTiming.class).ttlMillis()).isEqualTo(1_800_000L);
++        });
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"0", "-1"})
++    void nonPositiveExpiryFailsAtStartup(String value) {
++        runner.withPropertyValues("trade.expire-minutes=" + value).run(context -> {
++            assertThat(context).hasFailed();
++            assertThat(context.getStartupFailure()).hasStackTraceContaining("接单期限必须为正整数");
++        });
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"1.5", "abc", "2147483648"})
++    void invalidExpiryFormatFailsAtStartup(String value) {
++        runner.withPropertyValues("TRADE_EXPIRE_MINUTES=" + value).run(context -> {
++            assertThat(context).hasFailed();
++            assertThat(context.getStartupFailure()).hasStackTraceContaining("trade.expire-minutes");
++        });
++    }
++
++    @ParameterizedTest
+     @ValueSource(strings = {"myslq", "local,mysql", "mysql,local"})
+     void requireOneDatabaseProfile(String profiles) {
+         runner.withPropertyValues("spring.profiles.active=" + profiles).run(context -> {
+--- a/web/src/App.vue
++++ b/web/src/App.vue
+@@ -28,7 +28,8 @@
+ const query = ref('')
+ const submitted = ref('')
+ const revision = ref(0)
+-const demo = ref(false)
++type PublicConfig = { demo: boolean; expireMinutes: number }
++const config = ref<PublicConfig>()
+ const unread = ref(0)
+ const busy = ref(false)
+ const credentials = reactive({ username: '', password: '', nickname: '', campus: '' })
+@@ -115,7 +116,7 @@
+   }
+ })
+ onMounted(async () => {
+-  demo.value = (await api<{ demo: boolean }>('/config')).demo
++  config.value = await api<PublicConfig>('/config')
+   if (sessionStorage.getItem('ct-token')) user.value = await api<Account>('/me')
+   timer = window.setInterval(() => {
+     if (!document.hidden) refreshCount()
+@@ -177,6 +178,7 @@
+       v-if="view === 'market' || view === 'mine'"
+       :key="revision"
+       :mode="view"
++      :expire-minutes="config?.expireMinutes"
+       :q="submitted"
+       @go="go"
+       @login="openAccount"
+@@ -249,7 +251,7 @@
+       <button class="link" @click="go('mine')">我的发布</button>
+       <button class="link red" @click="logout">退出登录</button>
+     </div>
+-    <section v-if="demo && modal !== 'register'" class="demo">
++    <section v-if="config?.demo && modal !== 'register'" class="demo">
+       <h4>本地演示 · 快速切换身份</h4>
+       <div class="row">
+         <button
+--- a/web/src/Market.vue
++++ b/web/src/Market.vue
+@@ -32,7 +32,7 @@
+ import Editor from './Editor.vue'
+ import Pager from './Pager.vue'
+ 
+-const { mode, q = '' } = defineProps<{ mode: string; q?: string }>()
++const { mode, q = '', expireMinutes } = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
+ const emit = defineEmits<{ go: [string]; login: []; changed: [] }>()
+ const icons = [LayoutGrid, MonitorSmartphone, BookOpen, Coffee, Volleyball, Bike, Boxes]
+ const tabs = { '': '全部', ...categories }
+@@ -278,7 +278,10 @@
+               :max="Math.min(detail.stock, 99)"
+               @input="changeQuantity"
+           /></label>
+-          <small>校内面交，当面验货付款。卖家 30 分钟未接单将自动取消。</small>
++          <small>
++            校内面交，当面验货付款。
++            <template v-if="expireMinutes">卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template>
++          </small>
+           <button class="primary" :disabled="busy">
+             <ShoppingBag />{{ user ? '确认下单 · ¥' + money(quantity * detail.price) : '登录后购买' }}
+           </button>

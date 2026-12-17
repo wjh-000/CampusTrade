@@ -1,0 +1,189 @@
+--- a/src/main/java/cn/campustrade/admin/AdminController.java
++++ b/src/main/java/cn/campustrade/admin/AdminController.java
+@@ -7,6 +7,12 @@
+ import cn.campustrade.order.*;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.Parameter;
++import io.swagger.v3.oas.annotations.media.Content;
++import io.swagger.v3.oas.annotations.media.ExampleObject;
++import io.swagger.v3.oas.annotations.media.Schema;
++import io.swagger.v3.oas.annotations.responses.ApiResponse;
+ import io.swagger.v3.oas.annotations.tags.Tag;
+ import org.springframework.security.core.annotation.AuthenticationPrincipal;
+ import org.springframework.web.bind.annotation.*;
+@@ -58,8 +64,26 @@
+         return Api.ok(orders.list(null, false, page, size));
+     }
+ 
++    @OrderChangeResponses
++    @Operation(summary = "管理员取消进行中的订单",
++        description = """
++            仅 ADMIN 可用。路径末尾固定为小写 cancel，无需请求体。
++            可以取消他人的 PENDING（待接单）或 ACCEPTED（待面交）订单。成功后归还库存并通知双方。
++            已完成、已取消或已超时的订单返回 409。
++            """,
++        responses = {
++            @ApiResponse(responseCode = "200", description = "返回已取消的订单，data.status 为 CANCELLED",
++                content = @Content(mediaType = "application/json",
++                    schema = @Schema(ref = "#/components/schemas/ApiTradeOrder"))),
++            @ApiResponse(responseCode = "403", description = "已登录但不具备管理员角色",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = @ExampleObject(value = """
++                        {"code":"FORBIDDEN","message":"需要管理员权限","data":null}
++                        """)))
++        })
+     @PostMapping("/orders/{id}/cancel")
+-    public Api<TradeOrder> cancel(@AuthenticationPrincipal Account user, @PathVariable long id) {
++    public Api<TradeOrder> cancel(@AuthenticationPrincipal Account user,
++                                 @Parameter(description = "管理列表中的订单编号") @PathVariable long id) {
+         return Api.ok(orders.change(id, user.id, true, OrderPolicy.Action.CANCEL));
+     }
+ }
+--- /dev/null
++++ b/src/main/java/cn/campustrade/order/OrderChangeResponses.java
+@@ -0,0 +1,36 @@
++package cn.campustrade.order;
++
++import cn.campustrade.common.Api;
++import io.swagger.v3.oas.annotations.media.Content;
++import io.swagger.v3.oas.annotations.media.ExampleObject;
++import io.swagger.v3.oas.annotations.media.Schema;
++import io.swagger.v3.oas.annotations.responses.ApiResponse;
++import io.swagger.v3.oas.annotations.responses.ApiResponses;
++import java.lang.annotation.*;
++
++/** 两个订单操作入口共用的错误说明。403 由各入口描述，区分订单归属与管理权限。 */
++@Target(ElementType.METHOD)
++@Retention(RetentionPolicy.RUNTIME)
++@ApiResponses({
++    @ApiResponse(responseCode = "400", description = "路径参数格式错误，请核对订单编号和操作名",
++        content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++            examples = @ExampleObject(value = """
++                {"code":"INVALID","message":"请检查字段名称、格式和参数范围","data":null}
++                """))),
++    @ApiResponse(responseCode = "401", description = "未登录或登录凭证失效，请重新登录",
++        content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++            examples = @ExampleObject(value = """
++                {"code":"UNAUTHENTICATED","message":"请重新登录","data":null}
++                """))),
++    @ApiResponse(responseCode = "404", description = "未找到订单，请核对订单编号",
++        content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++            examples = @ExampleObject(value = """
++                {"code":"NOT_FOUND","message":"记录不存在或已下架","data":null}
++                """))),
++    @ApiResponse(responseCode = "409", description = "当前状态不允许此操作或订单刚被处理，请刷新。示例为重复取消",
++        content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++            examples = @ExampleObject(value = """
++                {"code":"CONFLICT","message":"订单已结束","data":null}
++                """)))
++})
++public @interface OrderChangeResponses {}
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -5,6 +5,12 @@
+ import cn.campustrade.model.*;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.Parameter;
++import io.swagger.v3.oas.annotations.media.Content;
++import io.swagger.v3.oas.annotations.media.ExampleObject;
++import io.swagger.v3.oas.annotations.media.Schema;
++import io.swagger.v3.oas.annotations.responses.ApiResponse;
+ import io.swagger.v3.oas.annotations.tags.Tag;
+ import jakarta.validation.Valid;
+ import org.springframework.security.core.annotation.AuthenticationPrincipal;
+@@ -35,9 +41,27 @@
+         return Api.ok(service.list(user.id, selling, page, size));
+     }
+ 
++    @OrderChangeResponses
++    @Operation(summary = "订单参与者接单、确认收货或取消订单",
++        description = """
++            使用登录令牌，无需请求体。卖家使用 ACCEPT 在截止前接单，买家使用 COMPLETE 确认已面交。
++            买卖双方都能用 CANCEL 取消 PENDING（待接单）或 ACCEPTED（待面交）的订单。
++            取消成功归还库存并通知双方，重复取消返回 409。管理人员处理他人订单请使用管理入口。
++            """,
++        responses = {
++            @ApiResponse(responseCode = "200", description = "返回更新后的订单，取消成功时 data.status 为 CANCELLED",
++                content = @Content(mediaType = "application/json",
++                    schema = @Schema(ref = "#/components/schemas/ApiTradeOrder"))),
++            @ApiResponse(responseCode = "403", description = "当前账号不具备该订单操作权限，例如非买卖双方尝试取消",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = @ExampleObject(value = """
++                        {"code":"FORBIDDEN","message":"没有操作权限","data":null}
++                        """)))
++        })
+     @PostMapping("/orders/{id}/{action}")
+-    public Api<TradeOrder> change(@AuthenticationPrincipal Account user, @PathVariable long id,
+-                                  @PathVariable OrderPolicy.Action action) {
++    public Api<TradeOrder> change(@AuthenticationPrincipal Account user,
++                                  @Parameter(description = "订单编号，取自下单结果的 data.id") @PathVariable long id,
++                                  @Parameter(description = "大写操作名，取消请选择 CANCEL") @PathVariable OrderPolicy.Action action) {
+         return Api.ok(service.change(id, user.id, false, action));
+     }
+ 
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -6,8 +6,11 @@
+ import cn.campustrade.model.*;
+ import cn.campustrade.order.*;
+ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
++import com.fasterxml.jackson.databind.JsonNode;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+ import org.junit.jupiter.api.*;
++import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.ValueSource;
+ import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+ import org.springframework.boot.test.context.SpringBootTest;
+@@ -69,6 +72,47 @@
+                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.user.passwordHash").doesNotExist())
+                 .andReturn().getResponse();
+         return "Bearer " + json.readTree(result.getContentAsByteArray()).at("/data/token").asText();
++    }
++
++    @ParameterizedTest(name = "取消订单文档与接口一致，管理入口={0}")
++    @ValueSource(booleans = {false, true})
++    void cancelExamplesMatchApi(boolean adminRoute) throws Exception {
++        String path = adminRoute ? "/api/admin/orders/{id}/cancel" : "/api/orders/{id}/{action}";
++        var spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
++        JsonNode document = json.readTree(spec.getContentAsByteArray());
++        JsonNode operation = document.path("paths").path(path).path("post");
++        assertFalse(operation.has("requestBody"));
++        assertTrue(operation.path("summary").asText().contains("取消"));
++        JsonNode responses = operation.path("responses");
++        String ref = responses.path("200").path("content").path("application/json").path("schema").path("$ref").asText();
++        assertEquals("#/components/schemas/ApiTradeOrder", ref);
++        assertEquals("#/components/schemas/TradeOrder",
++                document.at(ref.substring(1)).at("/properties/data/$ref").asText());
++
++        var order = service.place(buyer, request());
++        String template = path.replace("{action}", "CANCEL");
++        String url = template.replace("{id}", order.id.toString());
++        String buyerToken = token("buyer");
++        String adminToken = token("admin");
++        String authorized = adminRoute ? adminToken : buyerToken;
++        // 管理员不是这笔订单的交易方，在普通入口也不能代替双方操作。
++        String forbidden = adminRoute ? buyerToken : adminToken;
++        assertExample(responses, 400, template.replace("{id}", "invalid"), authorized);
++        assertExample(responses, 401, url, null);
++        assertExample(responses, 403, url, forbidden);
++        assertExample(responses, 404, template.replace("{id}", "-1"), authorized);
++        mvc.perform(post(url).header("Authorization", authorized))
++                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
++        assertExample(responses, 409, url, authorized);
++    }
++
++    private void assertExample(JsonNode responses, int expectedStatus, String url, String auth) throws Exception {
++        var request = post(url);
++        if (auth != null) request.header("Authorization", auth);
++        var response = mvc.perform(request).andExpect(status().is(expectedStatus)).andReturn().getResponse();
++        JsonNode example = responses.path(String.valueOf(expectedStatus)).path("content")
++                .path("application/json").path("example");
++        assertEquals(json.readTree(response.getContentAsByteArray()), example, "文档示例不一致 " + expectedStatus);
+     }
+ 
+     @Test void endpointsRequireAuthenticationAndRole() throws Exception {

@@ -1,0 +1,119 @@
+--- a/README.md
++++ b/README.md
+@@ -85,7 +85,7 @@
+ 
+ 打开 [临时市集](http://127.0.0.1:18089/)，用买家账号连续预订三件不同的商品，让卖家暂不接单。若同一轮扫描时三笔都已到期，先处理截止时间最早的两笔，另一笔留到下轮。若下单时间相隔较长，它们可能在不同轮次到期。减小批量不会延长卖家的接单时间，但大量订单同时到期时，库存可能需要更久才能全部归还。
+ 
+-命令行 `--trade.expiry.batch-size=2` 优先于环境变量 `TRADE_EXPIRY_BATCH_SIZE`。修改后需要重启。按 Ctrl+C 结束临时进程，新开窗口并移除这两处设置后再启动，即可恢复默认批量。当前 Compose 清单尚未传递该变量。
++命令行 `--trade.expiry.batch-size=2` 优先于环境变量 `TRADE_EXPIRY_BATCH_SIZE`。修改后需要重启。按 Ctrl+C 结束临时进程，新开窗口并移除这两处设置后再启动，即可恢复默认批量。容器部署的设置见下文。
+ 
+ ## MySQL 8 + Redis
+ 
+@@ -105,22 +105,30 @@
+ 
+ 浏览器访问同一地址。若端口冲突先用 `$env:APP_PORT='18082'` 再启动容器，浏览器和宿主机检查命令也改用 18082。MySQL 配置首次只初始化 admin，密码为 .env 中的 ADMIN_PASSWORD。注册两个普通用户，一个发布，一个购买。停止容器执行 `docker compose down`，保留卷。初始化后更改环境变量不会重设数据库中已有用户的密码。
+ 
+-### 用 Compose 设置接单期限和扫描间隔
++### 用 Compose 设置接单期限、扫描间隔和每轮批量
+ 
+-这两项只交给应用服务 `app`。默认卖家有 30 分钟接单，后台每轮查完超时订单后等 30 秒再查。想做短时演示，可以在本地 `.env` 里增加以下两行，也可以只改其中一项。
++这三项只交给应用服务 `app`。默认卖家有 30 分钟接单，后台每轮最多取 100 笔超时订单，处理完等 30 秒再查。可以只设置需要调整的项。短时演示可在本地 `.env` 添加以下三行。
+ 
+ ```dotenv
+ TRADE_EXPIRE_MINUTES=1
+ TRADE_SCAN_MS=5000
++TRADE_EXPIRY_BATCH_SIZE=2
+ ```
+ 
+-第一行给卖家 1 分钟接单，第二行让后台每轮查完后等 5000 毫秒（5 秒）。两项都填正整数。终端中设置的同名变量优先。要恢复某一项的默认值，请同时移除终端和 `.env` 里的这一项。写成 `TRADE_SCAN_MS=` 会传入空字符串，导致应用启动失败。
++第一行给卖家 1 分钟接单，第二行让后台每轮处理完等 5000 毫秒（5 秒），第三行让每轮最多取 2 笔。三项均填正整数，批量范围为 1 到 1000 笔。
++
++终端中的同名变量优先。例如在 PowerShell 设置 `$env:TRADE_EXPIRY_BATCH_SIZE='5'`，再运行下方更新命令，每轮最多取 5 笔，两项时间仍取自文件。要恢复默认批量 100，请删除 `.env` 中的批量设置，并在没有该变量的终端运行更新命令。只删数字、留下 `TRADE_EXPIRY_BATCH_SIZE=` 会传入空字符串，应用无法启动。
+ 
+ 修改后在项目目录重新执行 `docker compose up -d --wait --wait-timeout 240 app`。首次部署或需要重建镜像时加上 `--build`。如果配置发生变化，Compose 可能重建应用容器，正在使用的服务会短暂中断。只执行 `docker compose restart` 不会加载新的环境变量。刷新页面，访问 [配置接口](http://127.0.0.1:18081/api/config) 核对 `data.expireMinutes`。使用自定义 APP_PORT 时请替换链接端口。
+ 
+-配置接口只显示接单期限和演示开关。显式设置了扫描间隔时，可执行 `docker compose exec -T app printenv TRADE_SCAN_MS` 单独查看应用容器收到的值。上例应打印 `5000`。未设置时该命令没有输出且返回非零状态，默认值由应用提供。
++配置接口只显示接单期限和演示开关。显式设置了扫描间隔或批量时，可以单独查看应用容器收到的值。只使用上述文件时，两条命令依次打印 `5000` 和 `2`。若在终端覆盖为 5 笔，第二条打印 `5`。未设置的变量没有输出且命令返回非零状态，默认值由应用提供。
+ 
+-安装了 Python 3.10+ 和 Docker Compose 后，可在项目根目录执行 `python scripts/check_compose_expiry.py`。它用临时占位配置核对 15 种情况，包括两项各自覆盖、同时设置以及 MySQL 和 Redis 都收不到这两项。脚本不启动容器，也不会修改本地 `.env`。检查自己的部署配置可用 `docker compose config --quiet`。不要分享完整配置输出，其中可能包含密码。
++```powershell
++docker compose exec -T app printenv TRADE_SCAN_MS
++docker compose exec -T app printenv TRADE_EXPIRY_BATCH_SIZE
++```
++
++安装了 Python 3.10+ 和 Docker Compose 后，可在项目根目录执行 `python scripts/check_compose_expiry.py`。脚本用临时占位配置核对 25 种情况，包括各项独立覆盖、同时设置，以及 MySQL 和 Redis 均未收到三项配置。脚本只检查配置传递，取值范围由应用启动时检查。它不启动容器，也不会修改本地 `.env`。检查自己的部署配置可用 `docker compose config --quiet`。不要分享完整配置输出，其中可能包含密码。
+ 
+ ### 直接使用已有的 MySQL 和 Redis
+ 
+--- a/compose.yaml
++++ b/compose.yaml
+@@ -40,9 +40,10 @@
+     ports:
+       - "127.0.0.1:${APP_PORT:-18081}:18081"
+     environment:
+-      # 接单期限（分钟）和扫描间隔（毫秒）可独立设置。默认值统一由 application.yml 提供。
++      # 接单期限（分钟）、扫描间隔（毫秒）和每轮批量（笔）各自可选，默认值统一由 application.yml 提供。
+       TRADE_EXPIRE_MINUTES:
+       TRADE_SCAN_MS:
++      TRADE_EXPIRY_BATCH_SIZE:
+       DB_HOST: mysql
+       DB_PASSWORD: ${DB_PASSWORD}
+       REDIS_HOST: redis
+--- a/scripts/check_compose_expiry.py
++++ b/scripts/check_compose_expiry.py
+@@ -1,4 +1,4 @@
+-"""离线核对接单期限和扫描间隔。只解析 Compose，不启动服务或读取项目 .env。"""
++"""离线核对接单期限、扫描间隔和每轮批量。只解析 Compose，不启动服务或读取项目 .env。"""
+ import json
+ import os
+ import subprocess
+@@ -7,7 +7,8 @@
+ 
+ EXPIRY = "TRADE_EXPIRE_MINUTES"
+ SCAN = "TRADE_SCAN_MS"
+-KEYS = (EXPIRY, SCAN)
++BATCH = "TRADE_EXPIRY_BATCH_SIZE"
++KEYS = (EXPIRY, SCAN, BATCH)
+ ROOT = Path(__file__).resolve().parents[1]
+ 
+ 
+@@ -26,20 +27,30 @@
+     services = json.loads(raw)["services"]
+     for name in ("mysql", "redis"):
+         if any(key in services[name]["environment"] for key in KEYS):
+-            raise AssertionError(f"{name} 不应收到订单时间参数")
++            raise AssertionError(f"{name} 不应收到超时订单配置")
+     app = services["app"]["environment"]
+     # Compose 可用 null 表示未设置。空字符串则必须保留，让应用负责校验。
+     return {key: app[key] for key in KEYS if app.get(key) is not None}
+ 
+ 
+ if __name__ == "__main__":
+-    # 每行依次为临时 .env、终端变量、最终传给应用的两个时间参数。
++    # 每行依次为临时 .env、终端变量、最终传给应用的超时订单配置。
+     cases = [
+         ({}, {}, {}),
+         ({EXPIRY: "1", SCAN: "5000"}, {SCAN: "1000"}, {EXPIRY: "1", SCAN: "1000"}),
+         ({EXPIRY: "1", SCAN: "1500"}, {EXPIRY: "7"}, {EXPIRY: "7", SCAN: "1500"}),
++        # 终端只覆盖同名设置，另外两项仍来自文件。
++        ({EXPIRY: "1", SCAN: "7000", BATCH: "5"}, {BATCH: "2"}, {EXPIRY: "1", SCAN: "7000", BATCH: "2"}),
++        ({EXPIRY: "1", SCAN: "5000", BATCH: "2"}, {SCAN: "7000"}, {EXPIRY: "1", SCAN: "7000", BATCH: "2"}),
++        ({EXPIRY: "7", SCAN: "7000", BATCH: "2"}, {EXPIRY: "1"}, {EXPIRY: "1", SCAN: "7000", BATCH: "2"}),
++        # 越界值应原样传递，由应用启动校验统一拒绝。
++        ({BATCH: "1001"}, {}, {BATCH: "1001"}),
+     ]
+-    for key, file, shell, override in [(EXPIRY, "5", "7", "1"), (SCAN, "5000", "7000", "1000")]:
++    for key, file, shell, override in [
++        (EXPIRY, "5", "7", "1"),
++        (SCAN, "5000", "7000", "1000"),
++        (BATCH, "1", "1000", "2"),
++    ]:
+         cases.extend([
+             ({key: file}, {}, {key: file}),
+             ({}, {key: shell}, {key: shell}),
+@@ -55,4 +66,4 @@
+             actual = resolve(work, file_values, shell_values)
+             if actual != expected:
+                 raise AssertionError(f"用例 {index} 期望 {expected!r}，实际 {actual!r}")
+-    print(f"PASS {len(cases)} Compose order timing checks")
++    print(f"PASS {len(cases)} Compose order expiry checks")

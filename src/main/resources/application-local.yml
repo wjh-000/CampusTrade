@@ -1,0 +1,11 @@
+# 未指定环境时使用本地演示库。测试可把文件库替换成独立的 H2 内存库。
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/campus;MODE=MySQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000
+    username: sa
+    password:
+trade:
+  seed: true
+  redis: false
+  jwt-secret: ${JWT_SECRET:}
+  admin-password: ${ADMIN_PASSWORD:}

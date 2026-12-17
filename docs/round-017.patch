@@ -1,0 +1,56 @@
+--- a/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
++++ b/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
+@@ -1,6 +1,7 @@
+ package cn.campustrade.catalog;
+ 
+ import cn.campustrade.catalog.CatalogService.Sort;
++import cn.campustrade.common.Problem;
+ import cn.campustrade.mapper.ItemMapper;
+ import cn.campustrade.model.Item;
+ import com.baomidou.mybatisplus.core.conditions.Wrapper;
+@@ -8,6 +9,7 @@
+ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.CsvSource;
+ 
++import java.math.BigDecimal;
+ import java.util.ArrayList;
+ 
+ import static org.junit.jupiter.api.Assertions.*;
+@@ -16,6 +18,37 @@
+ class CatalogSearchTest {
+     private final ItemMapper items = mock(ItemMapper.class);
+     private final CatalogService catalog = new CatalogService(items, null, null);
++
++    @ParameterizedTest(name = "关键词长度 {0}，最低价 {1}，最高价 {2}")
++    @CsvSource({
++        "65, , ",
++        "1, -0.01, ",
++        "1, , -0.01",
++        "1, 19.91, 19.90"
++    })
++    void invalidSearchNeverCallsItemMapper(int length, BigDecimal min, BigDecimal max) {
++        // 空列表示未填价格。用合法分页参数，确保本次失败来自搜索条件。
++        var error = assertThrows(Problem.class, () -> catalog.search(
++                "书".repeat(length), null, null, min, max, Sort.NEWEST, 1, 8, null, false));
++
++        assertEquals(400, error.status);
++        assertEquals("INVALID", error.code);
++        verifyNoInteractions(items);
++    }
++
++    @Test
++    void validBoundaryWithNoMatchesOnlyCounts() {
++        // 关键词刚好达到上限，两个金额数值相等。合法空结果仍需先查总数。
++        when(items.selectCount(any())).thenReturn(0L);
++
++        var page = catalog.search("书".repeat(64), null, null, new BigDecimal("19.90"),
++                new BigDecimal("19.9"), Sort.NEWEST, 1, 8, null, false);
++
++        assertEquals(0, page.total());
++        assertTrue(page.rows().isEmpty());
++        verify(items).selectCount(any());
++        verifyNoMoreInteractions(items);
++    }
+ 
+     @ParameterizedTest
+     @CsvSource({

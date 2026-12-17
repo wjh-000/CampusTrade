@@ -1,0 +1,180 @@
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { Bell, Inbox } from 'lucide-vue-next'
+import { api, date, states, money, toast, type Order, type Account, type Notice, type Page } from './api'
+import Market from './Market.vue'
+import Pager from './Pager.vue'
+import Cover from './Cover.vue'
+import Modal from './Modal.vue'
+
+const { view } = defineProps<{ view: string }>()
+const emit = defineEmits<{ changed: [] }>()
+const admin = view === 'admin'
+const tabs = admin ? ['用户管理', '商品管理', '订单管理'] : ['我买到的', '我卖出的']
+const tab = ref(0)
+const orders = ref<Order[]>([])
+const accounts = ref<Account[]>([])
+const notices = ref<Notice[]>([])
+const page = ref(1)
+const total = ref(0)
+const pending = ref<{ path: string; label: string; method: string }>()
+const loading = ref(false)
+let revision = 0
+async function load(n = 1) {
+  if (admin && tab.value === 1) {
+    revision++
+    return
+  }
+  const id = ++revision
+  const url =
+    view === 'notices'
+      ? '/notices?'
+      : admin
+        ? tab.value === 0
+          ? '/admin/users?'
+          : '/admin/orders?'
+        : '/orders?selling=' + (tab.value === 1) + '&'
+  loading.value = true
+  try {
+    const result = await api<Page<Account | Notice | Order>>(url + 'page=' + n)
+    if (id !== revision) return
+    total.value = result.total
+    page.value = n
+    if (view === 'notices') notices.value = result.rows as Notice[]
+    else if (admin && !tab.value) accounts.value = result.rows as Account[]
+    else orders.value = result.rows as Order[]
+  } finally {
+    if (id === revision) loading.value = false
+  }
+}
+function ask(path: string, label: string, method = 'POST') {
+  pending.value = { path, label, method }
+}
+async function confirm() {
+  const action = pending.value
+  pending.value = undefined
+  if (!action) return
+  await api(action.path, action.method)
+  await load(page.value)
+  emit('changed')
+  toast('操作成功')
+}
+async function read(id?: number) {
+  await api('/notices/read' + (id ? '?id=' + id : ''), 'PATCH')
+  emit('changed')
+  load(page.value)
+}
+onMounted(() => load())
+</script>
+<template>
+  <div class="row tabs section" v-if="view !== 'notices'">
+    <button
+      v-for="(name, i) in tabs"
+      :class="{ active: i === tab }"
+      @click="
+        () => {
+          tab = i
+          load()
+        }
+      "
+    >
+      {{ name }}
+    </button>
+  </div>
+  <div v-else class="section row between">
+    <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>
+  </div>
+  <Market v-if="admin && tab === 1" mode="admin" />
+  <template v-else>
+    <div class="empty" v-if="loading || !total">
+      <Inbox />{{ loading ? '加载中…' : '这里还没有记录' }}
+    </div>
+    <div class="list" v-else-if="view === 'notices'">
+      <div class="record" v-for="n in notices" :key="n.id">
+        <Bell :class="{ current: !n.seen }" />
+        <div class="grow">
+          <h3>{{ n.body }}</h3>
+          <small>{{ date(n.createdAt) }}</small>
+        </div>
+        <button v-if="!n.seen" class="link" @click="read(n.id)">标为已读</button
+        ><small v-else>已读</small>
+      </div>
+    </div>
+    <div class="list" v-else-if="admin && tab === 0">
+      <div v-for="a in accounts" class="record" :key="a.id">
+        <div class="grow">
+          <h3>#{{ a.id }} · {{ a.nickname }}（{{ a.username }}）</h3>
+          <small
+            >{{ a.campus }} · {{ a.roleName === 'ADMIN' ? '管理员' : '普通用户' }} ·
+            {{ a.enabled ? '正常' : '停用' }}</small
+          >
+        </div>
+        <button
+          v-if="a.roleName !== 'ADMIN'"
+          class="soft"
+          @click="
+            ask(
+              '/admin/users/' + a.id + '?enabled=' + !a.enabled,
+              a.enabled ? '停用账号' : '启用账号',
+              'PATCH',
+            )
+          "
+        >
+          {{ a.enabled ? '停用' : '启用' }}
+        </button>
+      </div>
+    </div>
+    <div v-else class="list">
+      <div v-for="o in orders" :key="o.id" class="record">
+        <Cover :cover="o.cover" class="thumb" />
+        <div class="grow">
+          <small
+            >订单 #{{ o.id }} · {{ date(o.createdAt) }} · 买家 #{{ o.buyerId }} / 卖家 #{{
+              o.sellerId
+            }}</small
+          >
+          <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
+          <small
+            >面交 · {{ o.location }}
+            {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
+          >
+        </div>
+        <span class="status">{{ states[o.status] }}</span>
+        <div class="row" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
+          <button
+            class="soft"
+            @click="
+              ask(
+                admin ? '/admin/orders/' + o.id + '/cancel' : '/orders/' + o.id + '/CANCEL',
+                '取消订单',
+              )
+            "
+          >
+            取消订单
+          </button>
+          <button
+            v-if="!admin && tab === 1 && o.status === 'PENDING'"
+            class="primary"
+            @click="ask('/orders/' + o.id + '/ACCEPT', '接单')"
+          >
+            接单
+          </button>
+          <button
+            v-if="!admin && tab === 0 && o.status === 'ACCEPTED'"
+            class="primary"
+            @click="ask('/orders/' + o.id + '/COMPLETE', '已完成面交，确认收货')"
+          >
+            确认收货
+          </button>
+        </div>
+      </div>
+    </div>
+    <Pager :total="total" :page="page" :size="10" @change="load" />
+  </template>
+  <Modal v-if="pending" title="确认操作" @close="pending = undefined">
+    <div class="stack">
+      <p>确定要{{ pending.label }}吗？</p>
+      <button class="primary" @click="confirm">确认</button>
+    </div>
+  </Modal>
+</template>

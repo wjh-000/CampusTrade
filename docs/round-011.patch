@@ -1,0 +1,213 @@
+--- a/src/main/java/cn/campustrade/admin/AdminController.java
++++ b/src/main/java/cn/campustrade/admin/AdminController.java
+@@ -75,6 +75,9 @@
+             @ApiResponse(responseCode = "200", description = "返回已取消的订单，data.status 为 CANCELLED",
+                 content = @Content(mediaType = "application/json",
+                     schema = @Schema(ref = "#/components/schemas/ApiTradeOrder"))),
++            @ApiResponse(responseCode = "409", description = "订单已结束或状态刚发生变化，请刷新。示例为重复取消",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = @ExampleObject(value = OrderChangeResponses.CANCEL_CONFLICT))),
+             @ApiResponse(responseCode = "403", description = "已登录但不具备管理员角色",
+                 content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+                     examples = @ExampleObject(value = """
+--- a/src/main/java/cn/campustrade/order/OrderChangeResponses.java
++++ b/src/main/java/cn/campustrade/order/OrderChangeResponses.java
+@@ -8,7 +8,7 @@
+ import io.swagger.v3.oas.annotations.responses.ApiResponses;
+ import java.lang.annotation.*;
+ 
+-/** 两个订单操作入口共用的错误说明。403 由各入口描述，区分订单归属与管理权限。 */
++/** 两个入口共享参数、登录和订单不存在的说明。权限与冲突示例由入口按实际动作声明。 */
+ @Target(ElementType.METHOD)
+ @Retention(RetentionPolicy.RUNTIME)
+ @ApiResponses({
+@@ -26,11 +26,10 @@
+         content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+             examples = @ExampleObject(value = """
+                 {"code":"NOT_FOUND","message":"记录不存在或已下架","data":null}
+-                """))),
+-    @ApiResponse(responseCode = "409", description = "当前状态不允许此操作或订单刚被处理，请刷新。示例为重复取消",
+-        content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+-            examples = @ExampleObject(value = """
+-                {"code":"CONFLICT","message":"订单已结束","data":null}
+                 """)))
+ })
+-public @interface OrderChangeResponses {}
++public @interface OrderChangeResponses {
++    String CANCEL_CONFLICT = """
++            {"code":"CONFLICT","message":"订单已结束","data":null}
++            """;
++}
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -20,6 +20,14 @@
+ @RestController
+ @RequestMapping("/api")
+ public class TradeController {
++    // 三种动作返回同一份订单结构。示例只替换最后的状态，编号和毫秒时间戳均为演示值。
++    private static final String ORDER_PREFIX = """
++            {"code":"OK","message":"成功","data":{
++              "id":27,"buyerId":2,"sellerId":3,"itemId":12,"requestId":"example-order-27",
++              "quantity":1,"title":"测试相机","cover":"0","location":"东门","unitPrice":19.90,"total":19.90,
++              "createdAt":1760000000000,"updatedAt":1760000060000,"expiresAt":1760001800000,"status":
++            """;
++
+     private final OrderService service;
+     private final NoticeMapper notices;
+ 
+@@ -44,15 +52,35 @@
+     @OrderChangeResponses
+     @Operation(summary = "订单参与者接单、确认收货或取消订单",
+         description = """
+-            使用登录令牌，无需请求体。卖家使用 ACCEPT 在截止前接单，买家使用 COMPLETE 确认已面交。
+-            买卖双方都能用 CANCEL 取消 PENDING（待接单）或 ACCEPTED（待面交）的订单。
+-            取消成功归还库存并通知双方，重复取消返回 409。管理人员处理他人订单请使用管理入口。
++            使用登录令牌，无需请求体。请选择与 action 同名的响应示例。
++
++            - ACCEPT 接单。仅卖家可对 PENDING（待接单）订单操作。服务器时间必须早于 expiresAt（毫秒时间戳）。
++              恰好到期或已超时，即使仍显示待接单也返回 409。非卖家返回 403。
++            - COMPLETE 确认收货。买家在卖家接单并完成线下面交后操作。
++            - CANCEL 取消。买卖双方都能取消 PENDING 或 ACCEPTED（待面交）的订单，成功后归还库存并通知双方。
++              管理员处理他人订单请使用管理入口。
+             """,
+         responses = {
+-            @ApiResponse(responseCode = "200", description = "返回更新后的订单，取消成功时 data.status 为 CANCELLED",
++            @ApiResponse(responseCode = "200", description = "返回更新后的订单。data.status 分别为接单 ACCEPTED、确认收货 COMPLETED、取消 CANCELLED",
+                 content = @Content(mediaType = "application/json",
+-                    schema = @Schema(ref = "#/components/schemas/ApiTradeOrder"))),
+-            @ApiResponse(responseCode = "403", description = "当前账号不具备该订单操作权限，例如非买卖双方尝试取消",
++                    schema = @Schema(ref = "#/components/schemas/ApiTradeOrder"),
++                    examples = {
++                        @ExampleObject(name = "ACCEPT", summary = "ACCEPT 卖家接单", value = ORDER_PREFIX + "\"ACCEPTED\"}}"),
++                        @ExampleObject(name = "COMPLETE", summary = "COMPLETE 买家确认收货", value = ORDER_PREFIX + "\"COMPLETED\"}}"),
++                        @ExampleObject(name = "CANCEL", summary = "CANCEL 取消订单", value = ORDER_PREFIX + "\"CANCELLED\"}}")
++                    })),
++            @ApiResponse(responseCode = "409", description = "订单已处理、接单超时或当前状态不支持此操作，请刷新后核对订单状态",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = {
++                        @ExampleObject(name = "ACCEPT", summary = "ACCEPT 超时或重复接单", value = """
++                            {"code":"CONFLICT","message":"订单已处理或超时","data":null}
++                            """),
++                        @ExampleObject(name = "COMPLETE", summary = "COMPLETE 尚未接单", value = """
++                            {"code":"CONFLICT","message":"只有已接单的订单可以确认收货","data":null}
++                            """),
++                        @ExampleObject(name = "CANCEL", summary = "CANCEL 重复取消", value = OrderChangeResponses.CANCEL_CONFLICT)
++                    })),
++            @ApiResponse(responseCode = "403", description = "无权操作，例如非卖家尝试接单或非买卖双方尝试取消",
+                 content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+                     examples = @ExampleObject(value = """
+                         {"code":"FORBIDDEN","message":"没有操作权限","data":null}
+@@ -61,7 +89,7 @@
+     @PostMapping("/orders/{id}/{action}")
+     public Api<TradeOrder> change(@AuthenticationPrincipal Account user,
+                                   @Parameter(description = "订单编号，取自下单结果的 data.id") @PathVariable long id,
+-                                  @Parameter(description = "大写操作名，取消请选择 CANCEL") @PathVariable OrderPolicy.Action action) {
++                                  @Parameter(description = "大写动作名，ACCEPT 接单、COMPLETE 确认收货、CANCEL 取消") @PathVariable OrderPolicy.Action action) {
+         return Api.ok(service.change(id, user.id, false, action));
+     }
+ 
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -116,6 +116,11 @@
+         assertEquals("#/components/schemas/TradeOrder",
+                 document.at(ref.substring(1)).at("/properties/data/$ref").asText());
+ 
++        // 管理入口只支持取消，不应出现卖家接单的选项。
++        if (adminRoute) {
++            assertFalse(media(responses, 409).has("examples"));
++            assertFalse(media(responses, 200).has("examples"));
++        }
+         var order = service.place(buyer, request());
+         String template = path.replace("{action}", "CANCEL");
+         String url = template.replace("{id}", order.id.toString());
+@@ -128,17 +133,85 @@
+         assertExample(responses, 401, url, null);
+         assertExample(responses, 403, url, forbidden);
+         assertExample(responses, 404, template.replace("{id}", "-1"), authorized);
+-        mvc.perform(post(url).header("Authorization", authorized))
+-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+-        assertExample(responses, 409, url, authorized);
++        if (adminRoute) {
++            mvc.perform(post(url).header("Authorization", authorized))
++                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
++            assertExample(responses, 409, url, authorized);
++        } else {
++            assertOrderSuccess(responses, "CANCEL", "CANCELLED", url, authorized);
++            assertNamedConflict(responses, "CANCEL", url, authorized);
++        }
++    }
++
++    @Test void acceptExamplesMatchApi() throws Exception {
++        JsonNode responses = orderActionResponses();
++        var order = service.place(buyer, request());
++        String path = "/api/orders/" + order.id + "/";
++        String sellerToken = token("seller");
++        String buyerToken = token("buyer");
++        assertExample(responses, 403, path + "ACCEPT", buyerToken);
++        assertNamedConflict(responses, "COMPLETE", path + "COMPLETE", buyerToken);
++        assertOrderSuccess(responses, "ACCEPT", "ACCEPTED", path + "ACCEPT", sellerToken);
++        assertNamedConflict(responses, "ACCEPT", path + "ACCEPT", sellerToken);
++        assertOrderSuccess(responses, "COMPLETE", "COMPLETED", path + "COMPLETE", buyerToken);
++    }
++
++    @Test void expiredAcceptMatchesDocumentedConflict() throws Exception {
++        var order = service.place(buyer, request());
++        // 只改当前测试订单的截止时间，模拟定时任务还没扫描到的待接单订单。
++        assertEquals(1, jdbc.update("UPDATE trade_order SET expires_at=0 WHERE id=?", order.id));
++        assertNamedConflict(orderActionResponses(), "ACCEPT", "/api/orders/" + order.id + "/ACCEPT", token("seller"));
++        assertEquals("PENDING", orders.selectById(order.id).status);
++    }
++
++    private JsonNode orderActionResponses() throws Exception {
++        var spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
++        return json.readTree(spec.getContentAsByteArray()).path("paths")
++                .path("/api/orders/{id}/{action}").path("post").path("responses");
++    }
++
++    private JsonNode media(JsonNode responses, int status) {
++        return responses.path(String.valueOf(status)).path("content").path("application/json");
++    }
++
++    private JsonNode namedExample(JsonNode responses, int status, String action) {
++        JsonNode content = media(responses, status);
++        assertFalse(content.has("example"), "同一媒体类型不能同时声明 example 和 examples");
++        JsonNode example = content.path("examples").path(action).path("value");
++        assertTrue(example.isObject(), "缺少 JSON 示例 " + status + " " + action);
++        return example;
++    }
++
++    private void assertNamedConflict(JsonNode responses, String action, String url, String auth) throws Exception {
++        var result = mvc.perform(post(url).header("Authorization", auth))
++                .andExpect(status().isConflict()).andReturn().getResponse();
++        assertEquals(json.readTree(result.getContentAsByteArray()), namedExample(responses, 409, action));
++    }
++
++    private void assertOrderSuccess(JsonNode responses, String action, String state, String url, String auth)
++            throws Exception {
++        var result = mvc.perform(post(url).header("Authorization", auth))
++                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(state))
++                .andReturn().getResponse();
++        JsonNode actual = json.readTree(result.getContentAsByteArray());
++        JsonNode example = namedExample(responses, 200, action);
++        // 编号与时间由服务器生成，只比较字段集合和由测试商品、动作决定的值。
++        assertEquals(actual.path("code"), example.path("code"));
++        assertEquals(actual.path("message"), example.path("message"));
++        JsonNode data = actual.path("data");
++        JsonNode sample = example.path("data");
++        assertEquals(data.size(), sample.size());
++        data.fieldNames().forEachRemaining(key -> assertTrue(sample.hasNonNull(key), key));
++        for (String key : List.of("status", "title", "quantity", "cover", "location", "unitPrice", "total")) {
++            assertEquals(data.path(key), sample.path(key), key);
++        }
+     }
+ 
+     private void assertExample(JsonNode responses, int expectedStatus, String url, String auth) throws Exception {
+         var request = post(url);
+         if (auth != null) request.header("Authorization", auth);
+         var response = mvc.perform(request).andExpect(status().is(expectedStatus)).andReturn().getResponse();
+-        JsonNode example = responses.path(String.valueOf(expectedStatus)).path("content")
+-                .path("application/json").path("example");
++        JsonNode example = media(responses, expectedStatus).path("example");
+         assertEquals(json.readTree(response.getContentAsByteArray()), example, "文档示例不一致 " + expectedStatus);
+     }
+ 

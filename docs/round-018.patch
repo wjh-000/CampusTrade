@@ -1,0 +1,129 @@
+--- a/src/main/java/cn/campustrade/catalog/CatalogController.java
++++ b/src/main/java/cn/campustrade/catalog/CatalogController.java
+@@ -2,6 +2,13 @@
+ 
+ import cn.campustrade.common.*;
+ import cn.campustrade.model.*;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.Parameter;
++import io.swagger.v3.oas.annotations.media.Content;
++import io.swagger.v3.oas.annotations.media.ExampleObject;
++import io.swagger.v3.oas.annotations.media.Schema;
++import io.swagger.v3.oas.annotations.responses.ApiResponse;
++import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+ import io.swagger.v3.oas.annotations.tags.Tag;
+ import jakarta.validation.Valid;
+ import org.springframework.security.core.annotation.AuthenticationPrincipal;
+@@ -22,11 +29,52 @@
+         this.cache = cache;
+     }
+ 
++    // 公开查询。只覆盖此操作的文档标记，实际访问权限由 SecurityConfig 管理。
++    @SecurityRequirements
++    @Operation(summary = "搜索在售商品，按价格区间筛选",
++        description = """
++            无需登录。价格以元为单位，不能小于 0。min 和 max 都可省略，也可只填一项。
++            两端都包含在范围内。同时填写时，最低价不能高于最高价。
++
++            - 用 `GET /api/items?min=268&max=268` 精确查找 268 元的商品。
++            - `GET /api/items?min=300&max=200` 的价格区间填反，会返回 400，见 REVERSED_RANGE。
++            - 没有符合条件的商品时返回 200，data.rows 为空数组，data.total 为 0。
++            """,
++        responses = {
++            @ApiResponse(responseCode = "200", description = "商品分页结果。示例为全新演示库中标价 268 元的耳机，编号与时间仅作展示",
++                content = @Content(mediaType = "application/json", schema = @Schema(ref = "#/components/schemas/ApiPageItem"),
++                    examples = @ExampleObject(value = """
++                        {"code":"OK","message":"成功","data":{"rows":[{
++                          "id":11,"sellerId":3,"title":"头戴式蓝牙降噪耳机",
++                          "description":"米白色，耳罩干净，通勤和自习都好用，附收纳袋。",
++                          "category":"DIGITAL","quality":"GOOD","location":"东区一食堂","cover":"1",
++                          "price":268.00,"stock":1,"sales":0,"status":"ACTIVE","version":0,
++                          "createdAt":1760000000000,"updatedAt":1760000000000
++                        }],"total":1,"page":1,"size":8}}
++                        """))),
++            @ApiResponse(responseCode = "400", description = "搜索参数无效。以下示例展示三种价格范围错误",
++                content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
++                    examples = {
++                        @ExampleObject(name = "NEGATIVE_MIN", summary = "最低价为负，min=-0.01", value = """
++                            {"code":"INVALID","message":"最低价不能小于 0","data":null}
++                            """),
++                        @ExampleObject(name = "NEGATIVE_MAX", summary = "最高价为负，max=-0.01", value = """
++                            {"code":"INVALID","message":"最高价不能小于 0","data":null}
++                            """),
++                        @ExampleObject(name = "REVERSED_RANGE", summary = "区间填反，min=300&max=200", value = """
++                            {"code":"INVALID","message":"最低价不能高于最高价，请调整其中一项","data":null}
++                            """)
++                    }))
++        })
+     @GetMapping("/items")
+     public Api<Api.Page<Item>> list(@RequestParam(defaultValue="") String q,
+                                     @RequestParam(required=false) Category category,
+                                     @RequestParam(required=false) Quality quality,
++                                    @Parameter(description = "最低价（元），包含此金额。留空不限最低价",
++                                            schema = @Schema(type = "number", minimum = "0"), example = "268")
+                                     @RequestParam(required=false) BigDecimal min,
++                                    @Parameter(description = "最高价（元），包含此金额。留空不限最高价",
++                                            schema = @Schema(type = "number", minimum = "0"), example = "268")
+                                     @RequestParam(required=false) BigDecimal max,
+                                     @RequestParam(defaultValue="NEWEST") Sort sort,
+                                     @RequestParam(defaultValue="1") int page,
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -110,6 +110,57 @@
+         return "Bearer " + json.readTree(result.getContentAsByteArray()).at("/data/token").asText();
+     }
+ 
++    private JsonNode searchOperation() throws Exception {
++        var spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
++        return json.readTree(spec.getContentAsByteArray()).path("paths").path("/api/items").path("get");
++    }
++
++    @Test void exactPriceDocumentationMatchesSearch() throws Exception {
++        JsonNode operation = searchOperation();
++        assertTrue(operation.path("security").isArray() && operation.path("security").isEmpty());
++        var request = get("/api/items");
++        var names = new HashSet<String>();
++        for (JsonNode param : operation.path("parameters")) {
++            String name = param.path("name").asText();
++            if (!Set.of("min", "max").contains(name)) continue;
++            assertTrue(names.add(name));
++            assertEquals("query", param.path("in").asText());
++            assertFalse(param.path("required").asBoolean(true));
++            JsonNode schema = param.path("schema");
++            assertEquals("number", schema.path("type").asText());
++            assertTrue(schema.path("minimum").isNumber());
++            assertEquals(0, schema.path("minimum").decimalValue().signum());
++            assertFalse(schema.has("exclusiveMinimum"));
++            assertFalse(schema.has("default"));
++            assertTrue(param.path("example").isNumber());
++            assertEquals(0, new BigDecimal("268").compareTo(param.path("example").decimalValue()));
++            // 直接用文档提供的示例发请求，避免测试与文档各维护一份输入。
++            request.param(name, param.path("example").asText());
++        }
++        assertEquals(Set.of("min", "max"), names);
++        JsonNode success = media(operation.path("responses"), 200);
++        assertEquals("#/components/schemas/ApiPageItem", success.at("/schema/$ref").asText());
++        var response = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse();
++        JsonNode actual = json.readTree(response.getContentAsByteArray());
++        JsonNode example = success.path("example");
++        assertEquals(1, actual.at("/data/rows").size());
++        assertEquals(1, example.at("/data/rows").size());
++        // 示例中的编号和发布时间仅用于展示，真实值由演示库初始化时生成。
++        for (String path : List.of("/code", "/message", "/data/total", "/data/page",
++                "/data/size", "/data/rows/0/title", "/data/rows/0/price")) {
++            assertEquals(actual.at(path), example.at(path), path);
++        }
++    }
++
++    @ParameterizedTest
++    @CsvSource({"min=-0.01,NEGATIVE_MIN", "max=-0.01,NEGATIVE_MAX", "min=300&max=200,REVERSED_RANGE"})
++    void priceErrorExamplesMatchSearch(String query, String name) throws Exception {
++        JsonNode example = namedExample(searchOperation().path("responses"), 400, name);
++        var response = mvc.perform(get("/api/items?" + query))
++                .andExpect(status().isBadRequest()).andReturn().getResponse();
++        assertEquals(json.readTree(response.getContentAsByteArray()), example);
++    }
++
+     @ParameterizedTest(name = "取消订单文档与接口一致，管理入口={0}")
+     @ValueSource(booleans = {false, true})
+     void cancelExamplesMatchApi(boolean adminRoute) throws Exception {

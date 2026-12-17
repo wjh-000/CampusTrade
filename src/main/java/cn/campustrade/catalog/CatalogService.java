@@ -1,0 +1,126 @@
+package cn.campustrade.catalog;
+
+import cn.campustrade.common.*;
+import cn.campustrade.common.SearchPriceProblem.Reason;
+import cn.campustrade.mapper.*;
+import cn.campustrade.model.*;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import jakarta.validation.constraints.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.math.BigDecimal;
+
+@Service
+public class CatalogService {
+    private static final int MAX_KEYWORD_LENGTH = 64;
+
+    public enum Category { DIGITAL, BOOKS, LIFE, SPORT, TRAVEL, OTHER }
+    public enum Quality { NEW, LIKE_NEW, GOOD, USED }
+    public enum Sort { NEWEST, LOW, HIGH, HOT }
+
+    public record Form(@NotBlank @Size(max=64) String title,
+                       @NotBlank @Size(max=600) String description,
+                       @NotNull Category category, @NotNull Quality quality,
+                       @NotBlank @Size(max=48) String location,
+                       @NotNull @Pattern(regexp="([0-9]|1[01]|[a-f0-9-]{36})") String cover,
+                       @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal price,
+                       @NotNull @Min(0) @Max(9999) Integer stock, Integer version) {}
+
+    private final ItemMapper items;
+    private final PhotoMapper photos;
+    private final MarketCache cache;
+
+    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache) {
+        this.items = items;
+        this.photos = photos;
+        this.cache = cache;
+    }
+
+    public Api.Page<Item> search(String q, Category category, Quality quality, BigDecimal min, BigDecimal max,
+                                 Sort sort, int page, int size, Long owner, boolean admin) {
+        validateSearch(q, min, max);
+        var where = new QueryWrapper<Item>();
+        if (owner != null) where.eq("seller_id", owner);
+        else if (!admin) where.eq("status", "ACTIVE").gt("stock", 0);
+        if (!q.isBlank()) {
+            String term = q.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+            where.apply("LOWER(title) LIKE LOWER({0}) ESCAPE '!'", "%" + term + "%");
+        }
+        if (category != null) where.eq("category", category.name());
+        if (quality != null) where.eq("quality", quality.name());
+        where.ge(min != null, "price", min).le(max != null, "price", max);
+        // where 只属于本次搜索。Api.page 先统计，再按需取列表，此时才可以追加排序和分页。
+        return Api.page(page, size, () -> items.selectCount(where), limit -> {
+            switch (sort) {
+                case LOW -> where.orderByAsc("price");
+                case HIGH -> where.orderByDesc("price");
+                case HOT -> where.orderByDesc("sales");
+                case NEWEST -> { }
+            }
+            return items.selectList(where.orderByDesc("id").last(limit));
+        });
+    }
+
+    private static void validateSearch(String q, BigDecimal min, BigDecimal max) {
+        // 先检查各项，再比较上下限。两端相等表示只查这一价格的商品。
+        if (q.length() > MAX_KEYWORD_LENGTH) {
+            throw Problem.bad("搜索关键词长度不能超过 " + MAX_KEYWORD_LENGTH + "，请缩短后重试");
+        }
+        if (min != null && min.signum() < 0) throw new SearchPriceProblem(Reason.NEGATIVE_MIN);
+        if (max != null && max.signum() < 0) throw new SearchPriceProblem(Reason.NEGATIVE_MAX);
+        if (min != null && max != null && min.compareTo(max) > 0) {
+            throw new SearchPriceProblem(Reason.REVERSED_RANGE);
+        }
+    }
+
+    @Transactional
+    public Item save(long owner, Long id, Form form) {
+        Item item = id == null ? new Item() : owned(owner, id, false);
+        long now = System.currentTimeMillis();
+        if (id == null) {
+            if (form.stock == 0) throw Problem.bad("新发布的商品至少要有一件");
+            item.sellerId = owner;
+            item.status = "ACTIVE";
+            item.sales = 0;
+            item.version = 0;
+            item.createdAt = now;
+        } else {
+            // 持有行锁后再比较页面版本，防止编辑表单覆盖刚被买走的库存。
+            if (!item.version.equals(form.version)) throw Problem.conflict("库存或内容已变化，请刷新后编辑");
+            item.version++;
+        }
+        if (form.cover.length() == 36 && !photos.exists(new QueryWrapper<Photo>()
+                .eq("id", form.cover).eq("owner_id", owner))) throw Problem.bad("请使用自己上传的图片");
+        item.title = form.title.strip();
+        item.description = form.description.strip();
+        item.category = form.category.name();
+        item.quality = form.quality.name();
+        item.location = form.location.strip();
+        item.price = form.price;
+        item.stock = form.stock;
+        item.cover = form.cover;
+        item.updatedAt = now;
+        if (id == null) items.insert(item);
+        else items.updateById(item);
+        cache.evictOnCommit(item.id);
+        return item;
+    }
+
+    @Transactional
+    public Item status(long actor, long id, boolean admin, boolean active) {
+        Item item = owned(actor, id, admin);
+        item.status = active ? "ACTIVE" : admin ? "BLOCKED" : "OFFLINE";
+        item.updatedAt = System.currentTimeMillis();
+        item.version++;
+        items.updateById(item);
+        cache.evictOnCommit(id);
+        return item;
+    }
+
+    private Item owned(long actor, long id, boolean admin) {
+        var item = items.lock(id);
+        if (item == null) throw Problem.missing();
+        if (!admin && (item.sellerId != actor || "BLOCKED".equals(item.status))) throw Problem.denied();
+        return item;
+    }
+}

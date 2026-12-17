@@ -1,0 +1,164 @@
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -47,7 +47,7 @@
+                 && mapping.getPath().stream().anyMatch(ref -> "quantity".equals(ref.getFieldName()))) {
+             return reply(400, "INVALID", QUANTITY_HINT);
+         }
+-        var hint = pathVariableHint(e);
++        var hint = pathVariableHint(e, request);
+         if (hint != null) return reply(400, "INVALID", hint.value());
+         // 参数转换失败时还没进入控制器。按参数来源、类型和名称匹配，不回显原始输入。
+         if (e instanceof MethodArgumentTypeMismatchException mismatch
+@@ -71,18 +71,24 @@
+         return reply(500, "INTERNAL", "暂时无法处理，请凭请求编号排查");
+     }
+ 
+-    private static PathVariableHint pathVariableHint(Exception e) {
++    private static PathVariableHint pathVariableHint(Exception e, HttpServletRequest request) {
+         MethodParameter parameter;
++        String field;
+         if (e instanceof MethodArgumentTypeMismatchException mismatch) {
+             parameter = mismatch.getParameter();
++            field = mismatch.getName();
+         } else if (e instanceof MissingPathVariableException missing && missing.isMissingAfterConversion()) {
+             // 全空格的动作名可能被转成 null。路径模板本身缺少变量时仍保留框架的错误状态。
+             parameter = missing.getParameter();
++            field = missing.getVariableName();
+         } else {
+             return null;
+         }
+         if (!parameter.hasParameterAnnotation(PathVariable.class)) return null;
+-        return parameter.getParameterAnnotation(PathVariableHint.class);
++        var hint = parameter.getParameterAnnotation(PathVariableHint.class);
++        // 只依据框架识别的参数名做标记，不传递用户输入的操作值。
++        if (hint != null && "action".equals(field)) TraceFilter.markInvalidOrderAction(request);
++        return hint;
+     }
+ 
+     private ResponseEntity<Api<Void>> invalidPagination(HttpServletRequest request, PaginationProblem.Field field) {
+--- a/src/main/java/cn/campustrade/common/TraceFilter.java
++++ b/src/main/java/cn/campustrade/common/TraceFilter.java
+@@ -7,8 +7,12 @@
+ import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.core.annotation.Order;
++import org.springframework.http.server.PathContainer;
+ import org.springframework.stereotype.Component;
+ import org.springframework.web.filter.OncePerRequestFilter;
++import org.springframework.web.servlet.HandlerMapping;
++import org.springframework.web.util.pattern.PathPattern;
++import org.springframework.web.util.pattern.PathPatternParser;
+ import java.io.IOException;
+ import java.util.UUID;
+ import java.util.concurrent.TimeUnit;
+@@ -19,6 +23,10 @@
+ class TraceFilter extends OncePerRequestFilter {
+     private static final Logger log = LoggerFactory.getLogger(TraceFilter.class);
+     private static final String INVALID_SELLING = TraceFilter.class.getName() + ".invalidSelling";
++    private static final String INVALID_ORDER_ACTION = TraceFilter.class.getName() + ".invalidOrderAction";
++    private static final PathPattern ORDER_ACTION = PathPatternParser.defaultInstance.parse("/api/orders/{id}/{action}");
++    // 日志只需按斜杠识别路径结构，避免在 finally 中再次解码用户提交的路径。
++    private static final PathContainer.Options RAW_PATH = PathContainer.Options.create('/', false);
+     private final long slowRequestMs;
+     private final LongSupplier nanoTime;
+ 
+@@ -48,15 +56,34 @@
+                 if (request.getRequestURI().startsWith("/api/")) {
+                     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nanoTime.getAsLong() - start);
+                     boolean slow = elapsedMs >= slowRequestMs;
++                    int status = response.getStatus();
+                     // 每次请求只写一条访问日志，方便按事件名称筛选且不重复计数。
+                     log.atLevel(slow ? Level.WARN : Level.INFO)
+                             .log("event={} method={} path={} status={} durationMs={} thresholdMs={}{}",
+                                     slow ? "slow_request" : "request", request.getMethod(),
+-                                    request.getRequestURI(), response.getStatus(), elapsedMs, slowRequestMs,
++                                    logPath(request, status), status, elapsedMs, slowRequestMs,
+                                     rejectionSuffix(request));
+                 }
+             }
+         }
++    }
++
++    static void markInvalidOrderAction(HttpServletRequest request) {
++        // 只接受 Spring 已匹配的订单路由，其他接口的同名参数不应误标。
++        if (ORDER_ACTION.getPatternString().equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
++            request.setAttribute(INVALID_ORDER_ACTION, Boolean.TRUE);
++        }
++    }
++
++    private static String logPath(HttpServletRequest request, int status) {
++        String uri = request.getRequestURI();
++        if (Boolean.TRUE.equals(request.getAttribute(INVALID_ORDER_ACTION))) return ORDER_ACTION.getPatternString();
++        // 未登录或编号无效时，框架还没有检查操作名。只隐藏路径，不猜测出错字段。
++        if ((status == 400 || status == 401) && "POST".equals(request.getMethod())
++                && ORDER_ACTION.matches(PathContainer.parsePath(uri, RAW_PATH))) {
++            return ORDER_ACTION.getPatternString();
++        }
++        return uri;
+     }
+ 
+     // 标志只存于当前请求，不传递用户填写的值，也不另写一条日志。
+@@ -66,6 +93,7 @@
+ 
+     private static String rejectionSuffix(HttpServletRequest request) {
+         // 只接收异常处理器写入的标志或枚举，不从查询字符串或错误文案中取值。
++        if (Boolean.TRUE.equals(request.getAttribute(INVALID_ORDER_ACTION))) return " invalidField=action";
+         if (Boolean.TRUE.equals(request.getAttribute(INVALID_SELLING))) return " invalidField=selling";
+         Object page = request.getAttribute(PaginationProblem.Field.class.getName());
+         if (page instanceof PaginationProblem.Field field) return " invalidField=" + field.parameter;
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -452,6 +452,53 @@
+         assertRejectionLog(query, "priceError=" + reason);
+     }
+ 
++    @ParameterizedTest
++    @ValueSource(strings = {"private-action", " "})
++    void logsOnlyRejectedOrderActionWithTemplate(String value) throws Exception {
++        String auth = token("seller");
++        withAccessLog(entries -> {
++            var response = mvc.perform(post("/api/orders/{id}/{action}", 9876543210L, value)
++                            .header("Authorization", auth).param("invalidField", "page"))
++                    .andExpect(status().isBadRequest()).andReturn().getResponse();
++            assertEquals(1, entries.size());
++            var event = entries.get(0);
++            String id = response.getHeader("X-Request-Id");
++            assertNotNull(id);
++            assertEquals(id, event.getMDCPropertyMap().get("requestId"));
++            String line = event.getFormattedMessage();
++            assertTrue(line.contains(" method=POST path=/api/orders/{id}/{action} status=400 "), line);
++            assertEquals(" invalidField=action", line.replaceFirst("^.* thresholdMs=\\d+", ""));
++            assertFalse(line.contains("private-") || line.contains("9876543210")
++                    || line.contains("%20") || line.contains(auth));
++        });
++    }
++
++    @Test void actionLogDoesNotMislabelOtherRequests() throws Exception {
++        var order = service.place(buyer, request());
++        String sellerAuth = token("seller");
++        String buyerAuth = token("buyer");
++        String path = "/api/orders/" + order.id + "/ACCEPT";
++        withAccessLog(entries -> {
++            // 登录或编号检查先失败时也隐藏原路径，但没有证据说错误来自操作名。
++            mvc.perform(post("/api/orders/123/private-anonymous")).andExpect(status().isUnauthorized());
++            mvc.perform(post("/api/orders/private-id/private-action").header("Authorization", sellerAuth))
++                    .andExpect(status().isBadRequest());
++            mvc.perform(post(path).header("Authorization", buyerAuth)).andExpect(status().isForbidden());
++            mvc.perform(post(path + "?invalidField=action").header("Authorization", sellerAuth))
++                    .andExpect(status().isOk());
++            mvc.perform(post(path).header("Authorization", sellerAuth)).andExpect(status().isConflict());
++
++            var statuses = List.of(401, 400, 403, 200, 409);
++            assertEquals(statuses.size(), entries.size());
++            for (int i = 0; i < entries.size(); i++) {
++                String line = entries.get(i).getFormattedMessage();
++                String expectedPath = i < 2 ? "/api/orders/{id}/{action}" : path;
++                assertTrue(line.contains(" path=" + expectedPath + " status=" + statuses.get(i) + " "), line);
++                assertFalse(line.contains("private-") || line.contains("invalidField="));
++            }
++        });
++    }
++
+     @Test void logsOnlyRejectedSellingWithRequestId() throws Exception {
+         String auth = token("seller");
+         withAccessLog(entries -> {

@@ -1,0 +1,54 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: campus_trade
+      MYSQL_USER: campus
+      MYSQL_PASSWORD: ${DB_PASSWORD:?define DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?define MYSQL_ROOT_PASSWORD}
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -ucampus -Dcampus_trade -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?define REDIS_PASSWORD}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?define REDIS_PASSWORD}", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  app:
+    build: .
+    healthcheck:
+      # 访问容器内部端口，宿主机改 APP_PORT 不影响探测。
+      test: ["CMD", "java", "-Xmx16m", "-XX:+UseSerialGC", "-cp", "/app/probe", "cn.campustrade.ops.ReadinessProbe", "18081"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-18081}:18081"
+    environment:
+      # 接单期限（分钟）、扫描间隔（毫秒）和每轮批量（笔）各自可选，默认值统一由 application.yml 提供。
+      TRADE_EXPIRE_MINUTES:
+      TRADE_SCAN_MS:
+      TRADE_EXPIRY_BATCH_SIZE:
+      DB_HOST: mysql
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?define JWT_SECRET}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?define ADMIN_PASSWORD}
+volumes:
+  db:

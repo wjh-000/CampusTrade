@@ -1,0 +1,63 @@
+--- a/src/test/java/cn/campustrade/OrderPolicyTest.java
++++ b/src/test/java/cn/campustrade/OrderPolicyTest.java
+@@ -5,8 +5,12 @@
+ import cn.campustrade.order.OrderPolicy;
+ import org.junit.jupiter.api.*;
+ import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.Arguments;
+ import org.junit.jupiter.params.provider.CsvSource;
++import org.junit.jupiter.params.provider.MethodSource;
+ import org.junit.jupiter.params.provider.ValueSource;
++
++import java.util.stream.Stream;
+ 
+ import static cn.campustrade.order.OrderPolicy.Action.*;
+ import static org.junit.jupiter.api.Assertions.*;
+@@ -62,11 +66,43 @@
+         assertEquals("PENDING", order.status);
+     }
+ 
+-    @Test void buyerConfirmsOnlyAfterAcceptance() {
+-        assertThrows(Problem.class, () -> OrderPolicy.next(order, COMPLETE, 1, false, 50));
++    @Test void buyerCanConfirmAfterAcceptanceDeadline() {
+         order.status = "ACCEPTED";
+-        assertThrows(Problem.class, () -> OrderPolicy.next(order, COMPLETE, 2, false, 50));
+-        assertEquals("COMPLETED", OrderPolicy.next(order, COMPLETE, 1, false, 120));
++        // 截止时间只限制卖家接单。已经接单后，买家仍可在面交后确认收货。
++        String target = OrderPolicy.next(order, COMPLETE, order.buyerId, false, order.expiresAt + 1);
++        assertEquals("COMPLETED", target);
++        assertEquals("ACCEPTED", order.status);
++    }
++
++    @ParameterizedTest(name = "买家对 {0} 确认收货应返回状态冲突")
++    @ValueSource(strings = {"PENDING", "COMPLETED", "CANCELLED", "EXPIRED"})
++    void buyerCannotConfirmOutsideAcceptedState(String state) {
++        order.status = state;
++        Problem error = assertThrows(Problem.class,
++                () -> OrderPolicy.next(order, COMPLETE, order.buyerId, false, order.expiresAt + 1));
++        assertEquals(409, error.status);
++        assertEquals("CONFLICT", error.code);
++        assertEquals(state, order.status);
++    }
++
++    private static Stream<Arguments> nonBuyerConfirmations() {
++        // 2 是卖家，3 是第三人。管理标志只允许代为取消，不能代买家确认收货。
++        return Stream.of("PENDING", "ACCEPTED", "COMPLETED", "CANCELLED", "EXPIRED")
++                .flatMap(state -> Stream.of(
++                        Arguments.of(state, 2L, false),
++                        Arguments.of(state, 3L, false),
++                        Arguments.of(state, 3L, true)));
++    }
++
++    @ParameterizedTest(name = "非买家确认收货优先拒绝权限，状态={0}, actor={1}, admin={2}")
++    @MethodSource("nonBuyerConfirmations")
++    void nonBuyerCannotConfirmRegardlessOfState(String state, long actor, boolean admin) {
++        order.status = state;
++        Problem error = assertThrows(Problem.class,
++                () -> OrderPolicy.next(order, COMPLETE, actor, admin, order.expiresAt + 1));
++        assertEquals(403, error.status);
++        assertEquals("FORBIDDEN", error.code);
++        assertEquals(state, order.status);
+     }
+ 
+     // 1 是买家，2 是卖家。同一位第三人 3 在管理入口有取消权限，在普通入口没有。

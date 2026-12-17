@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: campus-trade
+  profiles:
+    default: local
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+  servlet:
+    multipart:
+      max-file-size: 3MB
+      max-request-size: 4MB
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      # JSON 小数不能截断为整数，否则 1.9 件会在 @Min 检查前变成 1 件。
+      accept-float-as-int: false
+server:
+  address: 127.0.0.1
+  port: ${PORT:18081}
+  error:
+    include-message: never
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+springdoc:
+  swagger-ui:
+    path: /docs
+    tags-sorter: alpha
+trade:
+  # 单位是分钟，只影响新订单。临时演示可用 --trade.expire-minutes=1。
+  expire-minutes: ${TRADE_EXPIRE_MINUTES:30}
+  # 首次扫描的等待时间和每次扫描结束后的间隔，单位为毫秒。不会改变订单截止时间。
+  scan-ms: ${TRADE_SCAN_MS:30000}
+  expiry:
+    # 每轮最多读取 1 到 1000 笔已到期的待接单订单，剩余订单留待下一轮处理。
+    batch-size: ${TRADE_EXPIRY_BATCH_SIZE:100}
+  # API 请求耗时达到此毫秒数时记录 WARN，仅用于排查，不会中断请求。
+  slow-request-ms: ${SLOW_REQUEST_MS:500}
+logging:
+  pattern:
+    level: "%5p [req=%X{requestId:-none}]"

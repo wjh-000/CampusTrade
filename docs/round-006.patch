@@ -1,0 +1,135 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -15,6 +15,8 @@
+ FROM eclipse-temurin:17-jre
+ WORKDIR /app
+ COPY --from=build /app/target/campus-trade.jar app.jar
++# 让探针可以直接运行，不必每次解压可执行 JAR 或启动 Spring。
++COPY --from=build /app/target/classes/cn/campustrade/ops/ReadinessProbe.class /app/probe/cn/campustrade/ops/ReadinessProbe.class
+ USER 10001
+ ENV SPRING_PROFILES_ACTIVE=mysql SERVER_ADDRESS=0.0.0.0
+ EXPOSE 18081
+--- a/compose.yaml
++++ b/compose.yaml
+@@ -25,6 +25,13 @@
+       retries: 15
+   app:
+     build: .
++    healthcheck:
++      # 访问容器内部端口，宿主机改 APP_PORT 不影响探测。
++      test: ["CMD", "java", "-Xmx16m", "-XX:+UseSerialGC", "-cp", "/app/probe", "cn.campustrade.ops.ReadinessProbe", "18081"]
++      interval: 10s
++      timeout: 5s
++      start_period: 40s
++      retries: 3
+     depends_on:
+       mysql:
+         condition: service_healthy
+--- /dev/null
++++ b/src/main/java/cn/campustrade/ops/ReadinessController.java
+@@ -0,0 +1,27 @@
++package cn.campustrade.ops;
++
++import io.swagger.v3.oas.annotations.Hidden;
++import org.springframework.boot.availability.ApplicationAvailability;
++import org.springframework.boot.availability.ReadinessState;
++import org.springframework.http.HttpStatus;
++import org.springframework.http.ResponseEntity;
++import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.RestController;
++
++/** 仅供部署探测。端口开放时，Bootstrap 等启动任务可能仍在执行。 */
++@Hidden
++@RestController
++class ReadinessController {
++    private final ApplicationAvailability availability;
++
++    ReadinessController(ApplicationAvailability availability) {
++        this.availability = availability;
++    }
++
++    @GetMapping("/readyz")
++    ResponseEntity<Void> ready() {
++        boolean ready = availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC;
++        // 只返回状态码，不暴露组件详情，也不为每次检查查询商品或写入业务数据。
++        return ResponseEntity.status(ready ? HttpStatus.NO_CONTENT : HttpStatus.SERVICE_UNAVAILABLE).build();
++    }
++}
+--- /dev/null
++++ b/src/main/java/cn/campustrade/ops/ReadinessProbe.java
+@@ -0,0 +1,36 @@
++package cn.campustrade.ops;
++
++import java.io.IOException;
++import java.net.HttpURLConnection;
++import java.net.URI;
++
++/** Docker 单独运行这个类。只使用 JRE，自身不加载 Spring，也无需镜像额外安装 curl。 */
++public final class ReadinessProbe {
++    private ReadinessProbe() {}
++
++    public static void main(String[] args) {
++        int port = Integer.parseInt(args[0]);
++        try {
++            int status = request(port);
++            if (status == HttpURLConnection.HTTP_NO_CONTENT) return;
++            System.err.println("GET /readyz HTTP " + status);
++        } catch (IOException e) {
++            System.err.println("GET /readyz " + e.getClass().getSimpleName());
++        }
++        System.exit(1);
++    }
++
++    private static int request(int port) throws IOException {
++        var url = URI.create("http://127.0.0.1:" + port + "/readyz").toURL();
++        var connection = (HttpURLConnection) url.openConnection();
++        try {
++            connection.setConnectTimeout(1000);
++            connection.setReadTimeout(2000);
++            // 登录页跳转或普通首页的 200 都不能替代就绪信号。
++            connection.setInstanceFollowRedirects(false);
++            return connection.getResponseCode();
++        } finally {
++            connection.disconnect();
++        }
++    }
++}
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -12,8 +12,12 @@
+ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.ValueSource;
+ import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.availability.ApplicationAvailability;
++import org.springframework.boot.availability.AvailabilityChangeEvent;
++import org.springframework.boot.availability.ReadinessState;
+ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+ import org.springframework.boot.test.context.SpringBootTest;
++import org.springframework.context.ApplicationContext;
+ import org.springframework.jdbc.core.JdbcTemplate;
+ import org.springframework.mock.web.MockMultipartFile;
+ import org.springframework.test.web.servlet.MockMvc;
+@@ -45,6 +49,23 @@
+     @Autowired JdbcTemplate jdbc;
+     long buyer, seller;
+     Item item;
++
++    @Test
++    void readinessFollowsStartupState(@Autowired ApplicationContext context,
++                                     @Autowired ApplicationAvailability availability) throws Exception {
++        var initial = availability.getReadinessState();
++        assertEquals(ReadinessState.ACCEPTING_TRAFFIC, initial);
++        try {
++            AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC);
++            mvc.perform(get("/readyz")).andExpect(status().isServiceUnavailable())
++                    .andExpect(content().string(""));
++        } finally {
++            // 多个测试共享 Spring 容器，断言失败也要恢复就绪状态。
++            AvailabilityChangeEvent.publish(context, initial);
++        }
++        mvc.perform(get("/readyz")).andExpect(status().isNoContent())
++                .andExpect(content().string(""));
++    }
+ 
+     private long user(String name) {
+         return users.selectOne(new QueryWrapper<Account>().eq("username", name)).id;

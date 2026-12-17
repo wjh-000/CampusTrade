@@ -1,0 +1,121 @@
+--- /dev/null
++++ b/src/main/java/cn/campustrade/common/PathVariableHint.java
+@@ -0,0 +1,13 @@
++package cn.campustrade.common;
++
++import java.lang.annotation.ElementType;
++import java.lang.annotation.Retention;
++import java.lang.annotation.RetentionPolicy;
++import java.lang.annotation.Target;
++
++/** 标在路径参数上，供全局异常处理器在转换失败时读取固定提示。 */
++@Target(ElementType.PARAMETER)
++@Retention(RetentionPolicy.RUNTIME)
++public @interface PathVariableHint {
++    String value();
++}
+--- a/src/main/java/cn/campustrade/common/Errors.java
++++ b/src/main/java/cn/campustrade/common/Errors.java
+@@ -4,11 +4,13 @@
+ import jakarta.validation.ConstraintViolationException;
+ import jakarta.servlet.http.HttpServletRequest;
+ import org.slf4j.*;
++import org.springframework.core.MethodParameter;
+ import org.springframework.dao.DuplicateKeyException;
+ import org.springframework.http.ResponseEntity;
+ import org.springframework.http.converter.HttpMessageNotReadableException;
+ import org.springframework.security.access.AccessDeniedException;
+ import org.springframework.web.bind.MethodArgumentNotValidException;
++import org.springframework.web.bind.MissingPathVariableException;
+ import org.springframework.web.bind.annotation.*;
+ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+ import org.springframework.web.multipart.MaxUploadSizeExceededException;
+@@ -45,6 +47,8 @@
+                 && mapping.getPath().stream().anyMatch(ref -> "quantity".equals(ref.getFieldName()))) {
+             return reply(400, "INVALID", QUANTITY_HINT);
+         }
++        var hint = pathVariableHint(e);
++        if (hint != null) return reply(400, "INVALID", hint.value());
+         // 参数转换失败时还没进入控制器。按参数来源、类型和名称匹配，不回显原始输入。
+         if (e instanceof MethodArgumentTypeMismatchException mismatch
+                 && mismatch.getParameter().hasParameterAnnotation(RequestParam.class)) {
+@@ -67,6 +71,20 @@
+         return reply(500, "INTERNAL", "暂时无法处理，请凭请求编号排查");
+     }
+ 
++    private static PathVariableHint pathVariableHint(Exception e) {
++        MethodParameter parameter;
++        if (e instanceof MethodArgumentTypeMismatchException mismatch) {
++            parameter = mismatch.getParameter();
++        } else if (e instanceof MissingPathVariableException missing && missing.isMissingAfterConversion()) {
++            // 全空格的动作名可能被转成 null。路径模板本身缺少变量时仍保留框架的错误状态。
++            parameter = missing.getParameter();
++        } else {
++            return null;
++        }
++        if (!parameter.hasParameterAnnotation(PathVariable.class)) return null;
++        return parameter.getParameterAnnotation(PathVariableHint.class);
++    }
++
+     private ResponseEntity<Api<Void>> invalidPagination(HttpServletRequest request, PaginationProblem.Field field) {
+         // 只标记当前请求，统一由 TraceFilter 在请求结束时记录一次。
+         request.setAttribute(PaginationProblem.Field.class.getName(), field);
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -20,6 +20,9 @@
+ @RestController
+ @RequestMapping("/api")
+ public class TradeController {
++    private static final String ACTION_HINT =
++            "订单操作（action）请使用大写 ACCEPT（接单）、COMPLETE（确认收货）或 CANCEL（取消订单）";
++
+     // 三种动作返回同一份订单结构。示例只替换最后的状态，编号和毫秒时间戳均为演示值。
+     private static final String ORDER_PREFIX = """
+             {"code":"OK","message":"成功","data":{
+@@ -90,7 +93,8 @@
+     @PostMapping("/orders/{id}/{action}")
+     public Api<TradeOrder> change(@AuthenticationPrincipal Account user,
+                                   @Parameter(description = "订单编号，取自下单结果的 data.id") @PathVariable long id,
+-                                  @Parameter(description = "大写动作名，ACCEPT 接单、COMPLETE 确认收货、CANCEL 取消") @PathVariable OrderPolicy.Action action) {
++                                  @Parameter(description = ACTION_HINT) @PathVariableHint(ACTION_HINT)
++                                  @PathVariable OrderPolicy.Action action) {
+         return Api.ok(service.change(id, user.id, false, action));
+     }
+ 
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -221,6 +221,34 @@
+         }
+     }
+ 
++    @ParameterizedTest(name = "不支持的订单操作 [{0}] 应给出大写选项")
++    @ValueSource(strings = {"accept", "Complete", "cancel", "ACCEPTED", "unknown-42", " "})
++    void invalidOrderActionExplainsChoicesWithoutChanges(String action) throws Exception {
++        var order = service.place(buyer, request());
++        mvc.perform(post("/api/orders/{id}/{action}", order.id, action)
++                        .header("Authorization", token("seller")))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.code").value("INVALID"))
++                .andExpect(jsonPath("$.message").value("订单操作（action）请使用大写 ACCEPT（接单）、COMPLETE（确认收货）或 CANCEL（取消订单）"))
++                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
++
++        // 操作名有误时不应接单、释放预留库存或新增通知。
++        assertEquals("PENDING", orders.selectById(order.id).status);
++        assertEquals(0, items.selectById(item.id).stock);
++        assertEquals(2L, notices.selectCount(new QueryWrapper<Notice>().eq("order_id", order.id)));
++    }
++
++    @Test void actionHintRespectsLoginAndIdErrors() throws Exception {
++        mvc.perform(post("/api/orders/1/accept"))
++                .andExpect(status().isUnauthorized())
++                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
++        // 编号先绑定，两处都填错时应沿用编号的通用格式提示。
++        mvc.perform(post("/api/orders/bad-id/accept").header("Authorization", token("seller")))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.code").value("INVALID"))
++                .andExpect(jsonPath("$.message").value("请检查字段名称、格式和参数范围"));
++    }
++
+     @Test void acceptExamplesMatchApi() throws Exception {
+         JsonNode responses = orderActionOperation().path("responses");
+         var order = service.place(buyer, request());

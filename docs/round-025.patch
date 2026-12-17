@@ -1,0 +1,93 @@
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -52,11 +52,12 @@
+     @OrderChangeResponses
+     @Operation(summary = "订单参与者接单、确认收货或取消订单",
+         description = """
+-            使用登录令牌，无需请求体。请选择与 action 同名的响应示例。
++            使用登录令牌，无需请求体。200 和 409 请选择与 action 同名的示例，403 共用一个示例。
+ 
+             - ACCEPT 接单。仅卖家可对 PENDING（待接单）订单操作。服务器时间必须早于 expiresAt（毫秒时间戳）。
+               恰好到期或已超时，即使仍显示待接单也返回 409。非卖家返回 403。
+-            - COMPLETE 确认收货。买家在卖家接单并完成线下面交后操作。
++            - COMPLETE 确认收货。仅买家可对 ACCEPTED（已接单）订单操作。请在线下面交后确认，成功后变为 COMPLETED（已完成）。
++              对已存在的订单先检查身份，非买家返回 403。买家重复确认返回 409，尚未接单、已取消或已超时也返回 409。
+             - CANCEL 取消。买卖双方都能取消 PENDING 或 ACCEPTED（待面交）的订单，成功后归还库存并通知双方。
+               管理员处理他人订单请使用管理入口。
+             """,
+@@ -75,12 +76,12 @@
+                         @ExampleObject(name = "ACCEPT", summary = "ACCEPT 超时或重复接单", value = """
+                             {"code":"CONFLICT","message":"订单已处理或超时","data":null}
+                             """),
+-                        @ExampleObject(name = "COMPLETE", summary = "COMPLETE 尚未接单", value = """
++                        @ExampleObject(name = "COMPLETE", summary = "COMPLETE 尚未接单、已取消、已超时或重复确认", value = """
+                             {"code":"CONFLICT","message":"只有已接单的订单可以确认收货","data":null}
+                             """),
+                         @ExampleObject(name = "CANCEL", summary = "CANCEL 重复取消", value = OrderChangeResponses.CANCEL_CONFLICT)
+                     })),
+-            @ApiResponse(responseCode = "403", description = "无权操作，例如非卖家尝试接单或非买卖双方尝试取消",
++            @ApiResponse(responseCode = "403", description = "无权操作，例如非卖家接单、非买家确认收货或无关用户取消他人订单",
+                 content = @Content(mediaType = "application/json", schema = @Schema(implementation = Api.class),
+                     examples = @ExampleObject(value = """
+                         {"code":"FORBIDDEN","message":"没有操作权限","data":null}
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -220,7 +220,7 @@
+     }
+ 
+     @Test void acceptExamplesMatchApi() throws Exception {
+-        JsonNode responses = orderActionResponses();
++        JsonNode responses = orderActionOperation().path("responses");
+         var order = service.place(buyer, request());
+         String path = "/api/orders/" + order.id + "/";
+         String sellerToken = token("seller");
+@@ -232,18 +232,46 @@
+         assertOrderSuccess(responses, "COMPLETE", "COMPLETED", path + "COMPLETE", buyerToken);
+     }
+ 
++    @Test void completeExamplesCoverPermissionAndRetry() throws Exception {
++        JsonNode operation = orderActionOperation();
++        JsonNode responses = operation.path("responses");
++        var order = service.place(buyer, request());
++        service.change(order.id, seller, false, OrderPolicy.Action.ACCEPT);
++        String url = "/api/orders/" + order.id + "/COMPLETE";
++        String buyerToken = token("buyer");
++        String sellerToken = token("seller");
++
++        // 同一笔订单完成前后，卖家都无权确认。买家再次确认才是状态冲突。
++        assertExample(responses, 403, url, sellerToken);
++        assertOrderSuccess(responses, "COMPLETE", "COMPLETED", url, buyerToken);
++        assertExample(responses, 403, url, sellerToken);
++        assertNamedConflict(responses, "COMPLETE", url, buyerToken);
++        assertEquals("COMPLETED", orders.selectById(order.id).status);
++
++        // 错误 JSON 沿用原示例，还要检查生成的说明能否区分这两种情况。
++        String description = operation.path("description").asText();
++        String forbidden = responses.at("/403/description").asText();
++        String conflict = media(responses, 409).at("/examples/COMPLETE/summary").asText();
++        assertAll(
++                () -> assertTrue(description.contains("非买家返回 403"), description),
++                () -> assertTrue(description.contains("重复确认返回 409"), description),
++                () -> assertTrue(forbidden.contains("非买家确认收货"), forbidden),
++                () -> assertTrue(conflict.contains("尚未接单") && conflict.contains("重复确认"), conflict));
++    }
++
+     @Test void expiredAcceptMatchesDocumentedConflict() throws Exception {
+         var order = service.place(buyer, request());
+         // 只改当前测试订单的截止时间，模拟定时任务还没扫描到的待接单订单。
+         assertEquals(1, jdbc.update("UPDATE trade_order SET expires_at=0 WHERE id=?", order.id));
+-        assertNamedConflict(orderActionResponses(), "ACCEPT", "/api/orders/" + order.id + "/ACCEPT", token("seller"));
++        assertNamedConflict(orderActionOperation().path("responses"), "ACCEPT",
++                "/api/orders/" + order.id + "/ACCEPT", token("seller"));
+         assertEquals("PENDING", orders.selectById(order.id).status);
+     }
+ 
+-    private JsonNode orderActionResponses() throws Exception {
++    private JsonNode orderActionOperation() throws Exception {
+         var spec = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
+         return json.readTree(spec.getContentAsByteArray()).path("paths")
+-                .path("/api/orders/{id}/{action}").path("post").path("responses");
++                .path("/api/orders/{id}/{action}").path("post");
+     }
+ 
+     private JsonNode media(JsonNode responses, int status) {

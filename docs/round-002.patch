@@ -1,0 +1,136 @@
+--- a/src/main/java/cn/campustrade/common/TraceFilter.java
++++ b/src/main/java/cn/campustrade/common/TraceFilter.java
+@@ -3,21 +3,40 @@
+ import jakarta.servlet.*;
+ import jakarta.servlet.http.*;
+ import org.slf4j.*;
++import org.slf4j.event.Level;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.core.annotation.Order;
+ import org.springframework.stereotype.Component;
+ import org.springframework.web.filter.OncePerRequestFilter;
+ import java.io.IOException;
+ import java.util.UUID;
++import java.util.concurrent.TimeUnit;
++import java.util.function.LongSupplier;
+ 
+ @Component
+ @Order(-200)
+ class TraceFilter extends OncePerRequestFilter {
+     private static final Logger log = LoggerFactory.getLogger(TraceFilter.class);
++    private final long slowRequestMs;
++    private final LongSupplier nanoTime;
++
++    @Autowired
++    TraceFilter(@Value("${trade.slow-request-ms}") long slowRequestMs) {
++        this(slowRequestMs, System::nanoTime);
++    }
++
++    // 测试传入可控时钟，精确覆盖临界值，避免依赖线程休眠。
++    TraceFilter(long slowRequestMs, LongSupplier nanoTime) {
++        if (slowRequestMs < 1) throw new IllegalArgumentException("trade.slow-request-ms 必须为正整数");
++        this.slowRequestMs = slowRequestMs;
++        this.nanoTime = nanoTime;
++    }
+ 
+     @Override
+     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+             throws ServletException, IOException {
+-        long start = System.nanoTime();
++        long start = nanoTime.getAsLong();
+         String id = UUID.randomUUID().toString();
+         try (var ignored = MDC.putCloseable("requestId", id)) {
+             response.setHeader("X-Request-Id", id);
+@@ -26,8 +45,13 @@
+             } finally {
+                 // 不记录密码、令牌、请求体或查询参数。
+                 if (request.getRequestURI().startsWith("/api/")) {
+-                    log.info("{} {} {} {}ms", request.getMethod(), request.getRequestURI(),
+-                            response.getStatus(), (System.nanoTime() - start) / 1_000_000);
++                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(nanoTime.getAsLong() - start);
++                    boolean slow = elapsedMs >= slowRequestMs;
++                    // 每次请求只写一条访问日志，方便按事件名称筛选且不重复计数。
++                    log.atLevel(slow ? Level.WARN : Level.INFO)
++                            .log("event={} method={} path={} status={} durationMs={} thresholdMs={}",
++                                    slow ? "slow_request" : "request", request.getMethod(),
++                                    request.getRequestURI(), response.getStatus(), elapsedMs, slowRequestMs);
+                 }
+             }
+         }
+--- a/src/main/resources/application.yml
++++ b/src/main/resources/application.yml
+@@ -41,6 +41,8 @@
+   admin-password: ${ADMIN_PASSWORD:}
+   expire-minutes: 30
+   scan-ms: 30000
++  # API 请求耗时达到此毫秒数时记录 WARN，仅用于排查，不会中断请求。
++  slow-request-ms: ${SLOW_REQUEST_MS:500}
+ logging:
+   pattern:
+     level: "%5p [req=%X{requestId:-none}]"
+--- /dev/null
++++ b/src/test/java/cn/campustrade/common/TraceFilterTest.java
+@@ -0,0 +1,62 @@
++package cn.campustrade.common;
++
++import ch.qos.logback.classic.Level;
++import ch.qos.logback.classic.Logger;
++import ch.qos.logback.classic.spi.ILoggingEvent;
++import ch.qos.logback.core.read.ListAppender;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.CsvSource;
++import org.slf4j.LoggerFactory;
++import org.slf4j.MDC;
++import org.springframework.mock.web.MockHttpServletRequest;
++import org.springframework.mock.web.MockHttpServletResponse;
++
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicLong;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++class TraceFilterTest {
++    @ParameterizedTest
++    @CsvSource({"499,INFO,request", "500,WARN,slow_request", "501,WARN,slow_request"})
++    void logsExactlyOnceAtConfiguredBoundary(long elapsed, String level, String event) throws Exception {
++        var clock = new AtomicLong();
++        var filter = new TraceFilter(500, clock::get);
++        var request = new MockHttpServletRequest("GET", "/api/items");
++        request.setQueryString("q=private-query");
++        request.addHeader("Authorization", "Bearer private-token");
++        var response = new MockHttpServletResponse();
++        var logger = (Logger) LoggerFactory.getLogger(TraceFilter.class);
++        var oldLevel = logger.getLevel();
++        var captured = new ListAppender<ILoggingEvent>() {
++            @Override protected void append(ILoggingEvent entry) {
++                // 在过滤器释放 MDC 前保留现场。
++                entry.prepareForDeferredProcessing();
++                super.append(entry);
++            }
++        };
++        captured.start();
++        logger.setLevel(Level.INFO);
++        logger.addAppender(captured);
++        try {
++            filter.doFilter(request, response, (req, res) -> clock.set(TimeUnit.MILLISECONDS.toNanos(elapsed)));
++            assertEquals(1, captured.list.size());
++            var line = captured.list.get(0);
++            assertEquals(level, line.getLevel().toString());
++            assertEquals("event=" + event + " method=GET path=/api/items status=200 durationMs="
++                    + elapsed + " thresholdMs=500", line.getFormattedMessage());
++            assertNotNull(response.getHeader("X-Request-Id"));
++            assertEquals(response.getHeader("X-Request-Id"), line.getMDCPropertyMap().get("requestId"));
++            assertNull(MDC.get("requestId"));
++        } finally {
++            logger.detachAppender(captured);
++            logger.setLevel(oldLevel);
++            captured.stop();
++        }
++    }
++
++    @Test void rejectsNonPositiveThreshold() {
++        assertThrows(IllegalArgumentException.class, () -> new TraceFilter(0));
++    }
++}

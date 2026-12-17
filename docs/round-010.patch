@@ -1,0 +1,51 @@
+--- a/src/test/java/cn/campustrade/OrderPolicyTest.java
++++ b/src/test/java/cn/campustrade/OrderPolicyTest.java
+@@ -22,10 +22,44 @@
+         order.expiresAt = 100L;
+     }
+ 
+-    @Test void sellerOnlyBeforeDeadline() {
+-        assertEquals("ACCEPTED", OrderPolicy.next(order, ACCEPT, 2, false, 99));
+-        assertThrows(Problem.class, () -> OrderPolicy.next(order, ACCEPT, 2, false, 100));
+-        assertThrows(Problem.class, () -> OrderPolicy.next(order, ACCEPT, 1, false, 50));
++    // 以截止时间为基准计算 now，无需等待真实时钟或定时任务。
++    @Test void sellerCanAcceptOneMillisecondBeforeDeadline() {
++        long now = order.expiresAt - 1;
++        assertEquals("ACCEPTED", OrderPolicy.next(order, ACCEPT, order.sellerId, false, now));
++        // 规则只计算目标状态，数据库条件更新仍需要原状态。
++        assertEquals("PENDING", order.status);
++    }
++
++    @ParameterizedTest(name = "卖家在截止时刻加 {0} 毫秒接单应冲突")
++    @ValueSource(longs = {0, 1})
++    void sellerCannotAcceptAtOrAfterDeadline(long offsetMs) {
++        long now = order.expiresAt + offsetMs;
++        Problem error = assertThrows(Problem.class,
++                () -> OrderPolicy.next(order, ACCEPT, order.sellerId, false, now));
++        assertEquals(409, error.status);
++        assertEquals("CONFLICT", error.code);
++        assertEquals("PENDING", order.status);
++    }
++
++    // 1 是买家，3 是无关用户。即便传入管理标志，也不能代替卖家接单。
++    @ParameterizedTest(name = "非卖家接单 actor={0}, admin={1}, 相对截止时间={2} 毫秒")
++    @CsvSource(textBlock = """
++            1, false, -1
++            1, false,  0
++            1, false,  1
++            3, false, -1
++            3, false,  0
++            3, false,  1
++            3, true,  -1
++            3, true,   0
++            3, true,   1
++            """)
++    void nonSellerIsForbiddenRegardlessOfDeadline(long actor, boolean admin, long offsetMs) {
++        long now = order.expiresAt + offsetMs;
++        Problem error = assertThrows(Problem.class, () -> OrderPolicy.next(order, ACCEPT, actor, admin, now));
++        assertEquals(403, error.status);
++        assertEquals("FORBIDDEN", error.code);
++        assertEquals("PENDING", order.status);
+     }
+ 
+     @Test void buyerConfirmsOnlyAfterAcceptance() {

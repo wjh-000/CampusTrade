@@ -1,0 +1,89 @@
+--- a/src/main/java/cn/campustrade/catalog/CatalogService.java
++++ b/src/main/java/cn/campustrade/catalog/CatalogService.java
+@@ -11,6 +11,8 @@
+ 
+ @Service
+ public class CatalogService {
++    private static final int MAX_KEYWORD_LENGTH = 64;
++
+     public enum Category { DIGITAL, BOOKS, LIFE, SPORT, TRAVEL, OTHER }
+     public enum Quality { NEW, LIKE_NEW, GOOD, USED }
+     public enum Sort { NEWEST, LOW, HIGH, HOT }
+@@ -35,8 +37,7 @@
+ 
+     public Api.Page<Item> search(String q, Category category, Quality quality, BigDecimal min, BigDecimal max,
+                                  Sort sort, int page, int size, Long owner, boolean admin) {
+-        if (q.length() > 64 || (min != null && min.signum() < 0) || (max != null && max.signum() < 0)
+-                || (min != null && max != null && min.compareTo(max) > 0)) throw Problem.bad("关键词或价格区间无效");
++        validateSearch(q, min, max);
+         var where = new QueryWrapper<Item>();
+         if (owner != null) where.eq("seller_id", owner);
+         else if (!admin) where.eq("status", "ACTIVE").gt("stock", 0);
+@@ -57,6 +58,18 @@
+             }
+             return items.selectList(where.orderByDesc("id").last(limit));
+         });
++    }
++
++    private static void validateSearch(String q, BigDecimal min, BigDecimal max) {
++        // 先检查各项，再比较上下限。两端相等表示只查这一价格的商品。
++        if (q.length() > MAX_KEYWORD_LENGTH) {
++            throw Problem.bad("搜索关键词长度不能超过 " + MAX_KEYWORD_LENGTH + "，请缩短后重试");
++        }
++        if (min != null && min.signum() < 0) throw Problem.bad("最低价不能小于 0");
++        if (max != null && max.signum() < 0) throw Problem.bad("最高价不能小于 0");
++        if (min != null && max != null && min.compareTo(max) > 0) {
++            throw Problem.bad("最低价不能高于最高价，请调整其中一项");
++        }
+     }
+ 
+     @Transactional
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -303,9 +303,45 @@
+         }
+     }
+ 
++    @ParameterizedTest
++    @CsvSource({
++            "min=50&max=1,最低价不能高于最高价，请调整其中一项",
++            "min=19.91&max=19.90,最低价不能高于最高价，请调整其中一项",
++            "min=-0.01,最低价不能小于 0",
++            "max=-0.01,最高价不能小于 0",
++            "min=-1&max=-2,最低价不能小于 0",
++            "min=0&max=-1,最高价不能小于 0",
++            "min=abc,请检查字段名称、格式和参数范围"
++    })
++    void searchPriceErrorsExplainTheFirstProblem(String query, String hint) throws Exception {
++        mvc.perform(get("/api/items?" + query))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.code").value("INVALID"))
++                .andExpect(jsonPath("$.message").value(hint))
++                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
++    }
++
++    @Test void searchKeywordLengthHasItsOwnHint() throws Exception {
++        mvc.perform(get("/api/items").param("q", "书".repeat(64)))
++                .andExpect(status().isOk());
++        // 多项规则同时失败时，先提示关键词，不能误导用户只调整价格。
++        mvc.perform(get("/api/items").param("q", "书".repeat(65)).param("min", "50").param("max", "1"))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.code").value("INVALID"))
++                .andExpect(jsonPath("$.message").value("搜索关键词长度不能超过 64，请缩短后重试"))
++                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
++    }
++
++    @Test void equalSearchPricesIncludeTheExactPrice() throws Exception {
++        // 本用例刚发布的商品定价 19.90 元，两端写法不同，金额相同。
++        mvc.perform(get("/api/items?min=19.90&max=19.9"))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.data.rows[0].id").value(item.id))
++                .andExpect(jsonPath("$.data.rows[0].price").value(19.9));
++    }
++
+     @Test void badInputsAndUnknownImages() throws Exception {
+         mvc.perform(get("/api/items?size=100")).andExpect(status().isBadRequest());
+-        mvc.perform(get("/api/items?min=50&max=1")).andExpect(status().isBadRequest());
+         mvc.perform(get("/api/items?q=%25")).andExpect(status().isOk());
+         var fake = new MockMultipartFile("file", "x.png", "image/png", "not a photo".getBytes());
+         mvc.perform(multipart("/api/photos").file(fake).header("Authorization", token("seller")))

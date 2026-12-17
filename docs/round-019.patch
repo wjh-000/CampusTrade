@@ -1,0 +1,136 @@
+--- a/README.md
++++ b/README.md
+@@ -57,6 +57,21 @@
+ 
+ 请填写正整数。0、负数、小数或无法转换为 int 的内容会导致启动失败。改变期限后重新启动服务并刷新页面。已有订单的截止时间保存在数据库里，不随新配置改动。定时扫描和释放库存可能稍晚于接单截止时间。
+ 
++### 单独调整超时订单扫描间隔
++
++直接运行 JAR 时，用 `TRADE_SCAN_MS` 指定正整数毫秒，默认 `30000`（30 秒）。首次扫描前等待这一段时间，每轮扫描结束后再等待同样长的时间。它不会改变卖家接单期限。间隔过短会增加数据库查询次数。
++
++想看一次自动归还库存，可以在新 PowerShell 窗口运行下面的命令。它使用独立的内存库，接单期限为 1 分钟，扫描间隔为 5 秒。
++
++```powershell
++$env:TRADE_SCAN_MS='5000'
++java -jar campus-trade.jar --server.port=18088 --spring.profiles.active=local --trade.expire-minutes=1 "--spring.datasource.url=jdbc:h2:mem:scan;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
++```
++
++在 [临时市集](http://127.0.0.1:18088/) 用买家账号预订一件商品，保持卖家未接单。到期后等待后台扫描，再刷新订单和市集，核对订单已超时、库存已归还。关闭这个演示进程后内存库会消失。
++
++命令行 `--trade.scan-ms=5000` 优先于环境变量。请直接写毫秒数，避免写成 `5s`、小数、空值、0 或负数。修改后需要重新启动。演示结束后按 Ctrl+C 并关闭这个临时窗口，使用未设置上述变量和命令行参数的新窗口启动即可恢复默认值。
++
+ ## MySQL 8 + Redis
+ 
+ **Docker Compose**　启动 Docker Desktop 后在本目录用 PowerShell 运行下列命令。脚本用随机值创建本机 .env，仅首次运行需要。不要上传 .env。Compose 单独使用 MySQL 数据卷，默认不公开数据库和缓存端口。
+--- a/src/main/java/cn/campustrade/config/OrderTiming.java
++++ b/src/main/java/cn/campustrade/config/OrderTiming.java
+@@ -6,10 +6,12 @@
+ 
+ import java.time.Duration;
+ 
+-/** 买家页面与下单服务共用同一份已校验的期限配置。 */
++/** 接单期限以分钟计，超时扫描间隔以毫秒计。只有前者参与计算订单截止时间。 */
+ @Validated
+ @ConfigurationProperties(prefix = "trade")
+-public record OrderTiming(@Positive(message = "接单期限必须为正整数（分钟）") int expireMinutes) {
++public record OrderTiming(
++        @Positive(message = "接单期限必须为正整数（分钟）") int expireMinutes,
++        @Positive(message = "扫描间隔必须为正整数（毫秒）") long scanMs) {
+     public long ttlMillis() {
+         return Duration.ofMinutes(expireMinutes).toMillis();
+     }
+--- a/src/main/resources/application.yml
++++ b/src/main/resources/application.yml
+@@ -33,7 +33,8 @@
+ trade:
+   # 单位是分钟，只影响新订单。临时演示可用 --trade.expire-minutes=1。
+   expire-minutes: ${TRADE_EXPIRE_MINUTES:30}
+-  scan-ms: 30000
++  # 首次扫描的等待时间和每次扫描结束后的间隔，单位为毫秒。不会改变订单截止时间。
++  scan-ms: ${TRADE_SCAN_MS:30000}
+   # API 请求耗时达到此毫秒数时记录 WARN，仅用于排查，不会中断请求。
+   slow-request-ms: ${SLOW_REQUEST_MS:500}
+ logging:
+--- a/src/test/java/cn/campustrade/CampusIntegrationTest.java
++++ b/src/test/java/cn/campustrade/CampusIntegrationTest.java
+@@ -2,6 +2,7 @@
+ 
+ import cn.campustrade.catalog.*;
+ import cn.campustrade.common.Problem;
++import cn.campustrade.config.OrderTiming;
+ import cn.campustrade.mapper.*;
+ import cn.campustrade.model.*;
+ import cn.campustrade.order.*;
+@@ -26,6 +27,8 @@
+ import org.springframework.context.ApplicationContext;
+ import org.springframework.jdbc.core.JdbcTemplate;
+ import org.springframework.mock.web.MockMultipartFile;
++import org.springframework.scheduling.config.FixedDelayTask;
++import org.springframework.scheduling.config.ScheduledTaskHolder;
+ import org.springframework.test.web.servlet.MockMvc;
+ import org.springframework.transaction.support.TransactionTemplate;
+ import java.math.BigDecimal;
+@@ -55,6 +58,19 @@
+     @Autowired JdbcTemplate jdbc;
+     long buyer, seller;
+     Item item;
++
++    @Test void expiryJobUsesConfiguredDelay(@Autowired ScheduledTaskHolder holder, @Autowired OrderTiming timing) {
++        // Spring 会包装实际执行对象。按任务描述定位扫描方法，无需等待十分钟或访问框架私有字段。
++        String method = ExpiryJob.class.getName() + ".sweep";
++        var tasks = holder.getScheduledTasks().stream().map(entry -> entry.getTask())
++                .filter(task -> method.equals(task.toString()))
++                .toList();
++        assertEquals(1, tasks.size(), "未找到唯一的扫描任务 " + method);
++        var task = assertInstanceOf(FixedDelayTask.class, tasks.get(0));
++        assertEquals(600_000L, timing.scanMs());
++        assertEquals(timing.scanMs(), task.getInitialDelayDuration().toMillis());
++        assertEquals(timing.scanMs(), task.getIntervalDuration().toMillis());
++    }
+ 
+     @Test void publicExpiryMatchesNewOrder() throws Exception {
+         var response = mvc.perform(get("/api/config")).andExpect(status().isOk()).andReturn().getResponse();
+--- a/src/test/java/cn/campustrade/ProfileIsolationTest.java
++++ b/src/test/java/cn/campustrade/ProfileIsolationTest.java
+@@ -80,6 +80,41 @@
+     }
+ 
+     @ParameterizedTest
++    @ValueSource(strings = {"local", "mysql"})
++    void scanIntervalKeepsTheOrderDeadlineIndependent(String profile) {
++        var selected = runner.withPropertyValues("spring.profiles.active=" + profile);
++        selected.withPropertyValues("TRADE_SCAN_MS=5000").run(context -> {
++            assertThat(context).hasNotFailed();
++            assertThat(context.getEnvironment().getProperty("trade.scan-ms", Long.class)).isEqualTo(5_000L);
++            assertThat(context.getBean(OrderTiming.class).ttlMillis()).isEqualTo(1_800_000L);
++        });
++        // 只改接单期限时，扫描间隔仍应使用默认的 30 秒。
++        selected.withPropertyValues("TRADE_EXPIRE_MINUTES=1").run(context -> {
++            assertThat(context).hasNotFailed();
++            assertThat(context.getEnvironment().getProperty("trade.scan-ms", Long.class)).isEqualTo(30_000L);
++            assertThat(context.getBean(OrderTiming.class).ttlMillis()).isEqualTo(60_000L);
++        });
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"0", "-1"})
++    void nonPositiveScanIntervalFailsAtStartup(String value) {
++        runner.withPropertyValues("TRADE_SCAN_MS=" + value).run(context -> {
++            assertThat(context).hasFailed();
++            assertThat(context.getStartupFailure()).hasStackTraceContaining("扫描间隔必须为正整数");
++        });
++    }
++
++    @ParameterizedTest
++    @ValueSource(strings = {"", "1.5", "abc", "9223372036854775808"})
++    void invalidScanIntervalFormatFailsAtStartup(String value) {
++        runner.withPropertyValues("TRADE_SCAN_MS=" + value).run(context -> {
++            assertThat(context).hasFailed();
++            assertThat(context.getStartupFailure()).hasStackTraceContaining("trade.scan-ms");
++        });
++    }
++
++    @ParameterizedTest
+     @ValueSource(strings = {"myslq", "local,mysql", "mysql,local"})
+     void requireOneDatabaseProfile(String profiles) {
+         runner.withPropertyValues("spring.profiles.active=" + profiles).run(context -> {
