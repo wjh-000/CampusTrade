@@ -12,6 +12,7 @@ table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;borde
 </style></head><body><main><aside><b>CampusTrade</b><p>校园交易 · 开发与面试</p><a href="#part1">01 零基础友好项目介绍</a><a href="#part2">02 全部知识点与技巧拆解</a><a href="#part3">03 全套面试问答库</a><a href="#part4">04 面试口述稿</a><a href="#part5">05 实测记录与接口速查</a><a href="#part6">06 工程化迭代记录</a>
 <button onclick="expand(true)">展开全部回答</button><button onclick="expand(false)">收起回答，自测</button><button onclick="expand(true);window.print()">打印 / 保存为 PDF</button>
 </aside><div><article id="part1"><h1>01 零基础友好项目介绍</h1>
+<p><a href="https://github.com/wjh-000/CampusTrade">GitHub 源码</a> · <a href="https://github.com/wjh-000/CampusTrade#%E5%BF%AB%E9%80%9F%E5%90%AF%E5%8A%A8">启动指南</a> · <a href="https://github.com/wjh-000/CampusTrade/blob/main/docs/%E8%BF%90%E8%A1%8C%E4%B8%8E%E9%83%A8%E7%BD%B2.md">运行与部署手册</a></p>
 <h2>从一副耳机开始</h2>
 <p>周同学想把一副 268 元的耳机卖给同校同学。发在群里，很快就有人问“还在吗？”“能不能帮我留一下？”只有一副耳机，如果同时答应两个人，其中一个就可能白跑。CampusTrade 解决的核心问题是，<strong>谁先成功预订，物品现在归谁保留，交易结束后还剩多少</strong>。</p>
 <p>打开 <a href="http://127.0.0.1:18081/">本机市集</a>。新解压的版本里有 12 件示例商品。你可以在同一台电脑上扮演三个角色，不需要手机号，也不会扣钱。演示商品和身份都是虚构的。</p>
@@ -964,6 +965,16 @@ TRADE_EXPIRY_BATCH_SIZE=5
 </table>
 <p>管理员入口是 <code>POST /api/admin/orders/{id}/cancel</code>。末尾小写的 <code>cancel</code> 是固定网址的一部分，只有编号需要填写。所以管理入口只展示编号错误的示例。</p>
 <p>网页上的接单、确认收货、取消按钮照常使用。这次完善的内容主要帮助对接接口的人根据实际返回信息排查问题。</p>
+<h2>仓库部署 &amp; 开源 · 第一次从 GitHub 运行项目</h2>
+<p>打开 <a href="https://github.com/wjh-000/CampusTrade">CampusTrade 公开仓库</a>，先读首页的 README。它说明平台解决什么问题、各模块在哪里、怎样运行。GitHub 保存可供查看的源码和修改记录，应用要在一台安装好运行环境的电脑上启动。</p>
+<p><strong>第一步，拿到项目。</strong> 安装 Git、JDK 17 和 Node.js 22。在一个空的工作目录中打开终端，依次运行以下命令。<code>clone</code> 会下载项目和版本记录，<code>cd</code> 用来进入项目目录。</p>
+<pre><code class="language-sh">git clone https://github.com/wjh-000/CampusTrade.git
+cd CampusTrade
+</code></pre>
+<p><strong>第二步，把源码变成能运行的程序。</strong> Windows 用户在 PowerShell 运行 <code>.\build.cmd</code>，等待前端构建、后端测试和打包成功，再运行 <code>.\run.cmd</code>。首次构建要联网下载依赖。macOS 和 Linux 的命令在仓库首页。已经拿到含 <code>campus-trade.jar</code> 的本地交付包，可以直接运行这个程序。</p>
+<p><strong>第三步，体验一笔订单。</strong> 打开 <a href="http://127.0.0.1:18081/">本地市集</a>，用买家下单，换卖家接单，再切回买家确认。浏览器地址中的 <code>127.0.0.1</code> 指你自己的电脑。把这个地址发给同学，他访问的是他自己的电脑。分享项目时可以发仓库链接。</p>
+<p><strong>第四步，理解三种交付。</strong> 公开仓库让人看到实现和修改记录。带 JAR 的压缩包让有 Java 环境的人能快速演示。要让多人在线使用，还需配置并运行后端、数据库和缓存。这个项目提供 Docker Compose 配置，当前未提供公网交易服务。</p>
+<p><strong>开源许可</strong>　当前仓库公开可见，尚未为整个项目选择开源许可证。面试时可以说“已经公开源码并提供复现方法”。讨论他人如何再分发时，要区分项目许可与各个依赖、图片自带的使用条件。参见 <a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository">GitHub 的仓库许可说明</a>。</p>
 </article><article id="part2"><h1>02 全部知识点与技巧拆解</h1>
 <p>阅读建议：先按“请求从哪里来、谁判断、写入哪里、失败如何恢复”读一遍，再拿源码对照。文中的 <code>类名.方法名</code> 可以用编辑器全局搜索定位。范围是本项目自己写的业务、前端、测试和交付脚本。框架底层、自动生成的 Maven Wrapper、锁文件中的传递依赖不逐行展开。</p>
 <h2>1. Java 17 语法和对象</h2>
@@ -3275,8 +3286,80 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </tbody>
 </table>
 <p><strong>读代码练习</strong>　从 <code>CampusIntegrationTest.orderBadRequestExamplesMatchApi</code> 开始，找到 <code>media(responses, 400)</code>，再看 <code>examples.action.value</code>。把输入换成 <code>bad-id/accept</code>，想一想为什么此时要和 <code>examples.id.value</code> 对比。这里的示例名称只用于文档，接口仍然只返回 <code>code</code>、<code>message</code>、<code>data</code>。</p>
+<h2>43. 仓库部署 &amp; 开源 · 从本地修改到远端验收</h2>
+<h3>Git 的三个位置和一条远端分支</h3>
+<p>想象你在修改订单错误提示。编辑后的文件在<strong>工作区</strong>。<code>git add</code> 把准备提交的内容放进<strong>暂存区</strong>。<code>git commit</code> 在<strong>本地仓库</strong>保存一个带编号的版本。只有 <code>git push</code> 成功，GitHub 才会收到这些提交。<code>main</code> 是这次使用的主分支，<code>origin</code> 是本地为 GitHub 仓库地址设置的简称。</p>
+<table>
+<thead>
+<tr>
+<th>命令或文件</th>
+<th>在 CampusTrade 中的用法</th>
+<th>为什么这么做</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>git init -b main</code></td>
+<td>已写好源码、准备第一次发布时，在 CampusTrade 目录初始化</td>
+<td>让仓库根目录只覆盖这个项目。已经克隆的项目无需再初始化</td>
+</tr>
+<tr>
+<td><code>git remote add origin</code></td>
+<td>第一次发布时将远端命名为 origin</td>
+<td>克隆时 Git 自动设置。用 <code>git remote -v</code> 检查推送地址</td>
+</tr>
+<tr>
+<td><code>git status -sb</code>、<code>git diff</code></td>
+<td>查看分支和未提交的变化</td>
+<td>避免把他人的未完成修改带进本次提交</td>
+</tr>
+<tr>
+<td><code>git add -- 文件路径</code></td>
+<td>逐个选中本轮源码、测试与资料</td>
+<td><code>--</code> 区分选项和文件路径，提交范围清晰</td>
+</tr>
+<tr>
+<td><code>git diff --cached</code>、<code>git diff --cached --check</code></td>
+<td>查看实际待提交内容，检查空白问题</td>
+<td>加入暂存区后又修改了文件，需要重新暂存所需内容</td>
+</tr>
+<tr>
+<td><code>git commit -m</code></td>
+<td>用一行说明记录这次为什么改</td>
+<td>一个提交对应一个容易审查和回退的改动</td>
+</tr>
+<tr>
+<td><code>git push -u origin main</code></td>
+<td>首次推送并设置上游关系</td>
+<td>以后在该分支运行 <code>git push</code> 时能找到对应的远端分支</td>
+</tr>
+<tr>
+<td><code>git rev-parse HEAD</code>、<code>git ls-remote origin refs/heads/main</code></td>
+<td>取本地最新提交编号和远端实际分支编号</td>
+<td>编号相同说明两个分支指向同一份提交。单看本地 <code>origin/main</code> 可能读到缓存</td>
+</tr>
+<tr>
+<td><code>.gitattributes</code></td>
+<td>固定 Unix 脚本用 LF、Windows 批处理用 CRLF，图片按二进制处理</td>
+<td>避免跨系统换行造成脚本不能运行或产生无关差异</td>
+</tr>
+</tbody>
+</table>
+<h3>哪些内容需要跟着源码走</h3>
+<ul>
+<li><strong>需要提交</strong>　<code>pom.xml</code>、<code>.mvn/wrapper</code>、<code>mvnw</code> 和 <code>mvnw.cmd</code> 约定 Maven 构建方式。<code>package-lock.json</code> 配合 <code>npm ci</code> 按锁定版本安装前端依赖。还要提交示例图、数据库表结构、公开配置模板、测试和脚本。</li>
+<li><strong>本地生成</strong>　<code>web/node_modules</code> 存依赖，<code>web/dist</code> 存网页构建产物，<code>target</code> 存后端构建输出。先构建网页，Maven 才能把网页放进可执行 JAR。仓库内的 <code>学习手册.html</code> 是有意保留的离线阅读文件。</li>
+<li><strong>保持私密</strong>　<code>.env</code>、真实数据库、日志、证书和密钥不进仓库。<code>.gitignore</code> 用来排除未跟踪文件。已经提交的文件不会因新增规则自动从历史中消失。公开前应检查暂存内容。若发现真实密钥曾公开，先停用或轮换，再评估历史和访问记录。参见 <a href="https://git-scm.com/docs/gitignore">Git 忽略规则</a>。</li>
+</ul>
+<h3>维护与部署是两个动作</h3>
+<p>一次改动完成后，先检查远端，运行针对性测试及回归，更新说明，复查暂存差异，提交并推送。若推送时网络中断，先查询远端编号。远端可能已经收到提交，本地只丢了应答。若远端有其他提交，先用 <code>git fetch origin</code> 获取记录并对比双方改动。保留双方有效内容、处理冲突、重新测试，再正常推送。</p>
+<p>本项目首次发布遇到过连接返回空响应。随后使用 HTTP/1.1 正常推送，另一条查询连接超时。最终通过 GitHub 公开接口检查分支编号、文件树编号和文件数量。文件树记录了这个版本下的目录、文件名和内容引用，能用来核对发布范围。</p>
+<p>部署则从一份确定的代码版本构建应用。演示用 H2 和 Caffeine，接近真实部署的配置用 MySQL 8 和 Redis。Docker 多阶段构建依次完成前端编译、后端打包和 Java 运行环境准备。<code>docker compose config --quiet</code> 检查配置，<code>docker compose ps</code> 查看容器状态，<code>GET /readyz</code> 返回 204 表示应用就绪。还应在独立测试环境跑下单、取消和回补库存等业务检查。详细步骤见 <a href="https://github.com/wjh-000/CampusTrade/blob/main/docs/%E8%BF%90%E8%A1%8C%E4%B8%8E%E9%83%A8%E7%BD%B2.md">运行与部署手册</a>。</p>
+<h3>公开、许可与贡献</h3>
+<p>公开仓库解决可见性问题。开源许可证说明使用、修改和再分发的条件。CampusTrade 当前未为整个项目选定 LICENSE 文件。第三方库和资源仍要分别确认许可。团队合作通常通过分支提交修改，再使用 Pull Request 让同伴审查变更。直接推送到个人仓库主分支也应保留小提交、回归测试和远端核对。</p>
+<p>参考 <a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository">GitHub 仓库许可说明</a> 和 <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages 静态站点说明</a>。静态托管可以展示网页文件，Spring Boot 接口、数据库和 Redis 仍需各自的运行环境。</p>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
-<p>共 158 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
+<p>共 170 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
 <details><summary>01　请简单介绍项目。</summary><p>我做的是 CampusTrade，面向同校同学的二手物品交易平台。卖家发布，买家预订，卖家接单，双方当面交接后由买家确认。我最想讲的是只有一件商品时，系统怎样应对两个人同时买、同一个人重复点和双方同时取消。</p>
 </details><details><summary>02　它解决了什么具体问题？</summary><p>群里说一句“我要了”没有统一记录。我的系统会保存谁预订、按什么价格、什么时候失效。比如卖家在我下单后改价，我仍然按下单时的价格看历史订单。</p>
@@ -3471,12 +3554,26 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <details><summary>156　两个错误都返回 400，为什么要写两个示例？</summary><p>我调试时看到，编号写成文字和操作名拼错，状态码都是 400，业务码也都是 INVALID，但用户要改的地方不同。所以我给订单接口加了两个有名字的示例。看 id 可以知道该换成整数编号，看 action 可以找到三种大写操作。两项都错时，先绑定的编号先报错。</p>
 </details><details><summary>157　追问，普通取消和管理员取消能不能共用一套说明？</summary><p>我把相同的部分抽出来了，比如未登录、订单不存在，还有编号错误时返回的 JSON。两个入口的路径不同，普通入口的最后一段是操作名，管理员入口末尾固定写小写 cancel。如果管理员也看到选择操作名的提示，就容易改错网址。所以我把各自的 400 说明放回对应的控制器。</p>
 </details><details><summary>158　追问，怎样发现接口文档已经过时？</summary><p>我会读取程序真正生成的 OpenAPI 文档，按字段名拿到示例，再发同样的请求，把响应解析成 JSON 逐字段比较。还会检查管理入口有没有多余选项。我用同样八个错误请求对比前后两版，旧文档能匹配三次，新文档八次都能匹配。这个结果只覆盖选定的八个请求，说明这批示例跟实际返回对上了。</p>
+</details><h2>仓库部署 &amp; 开源 · 基础必问与进阶追问</h2>
+<details><summary>159　基础题，怎么让面试官最快体验你的项目？</summary><p>我会先给出 <a href="https://github.com/wjh-000/CampusTrade">GitHub 仓库</a>，让他看 README 里的交易流程和源码入口。要亲自跑的话，准备 JDK 17 和 Node.js 22，在 Windows 克隆后运行 build.cmd，再运行 run.cmd。演示环境用 H2 和本地缓存，启动时会生成示例商品。切换买家和卖家，就能复现预订、接单、确认收货。</p>
+</details><details><summary>160　基础题，Git 的 add、commit、push 有什么区别？</summary><p>我用这次补文档举例。修改文件后，先用 add 把相关文件放进暂存区，用 commit 在本地留下一个版本，最后用 push 把这些提交送到 GitHub。只做前两步，别人打开仓库还看不到更新。提交前我会看暂存差异，防止把无关修改一起推上去。</p>
+</details><details><summary>161　基础题，为什么有 .gitignore 还要检查暂存区？</summary><p>忽略规则能挡住很多新文件，但已经被跟踪的文件仍然可能被提交。我把真实数据库、日志、环境变量文件、前端依赖和构建产物排除掉，再检查到底有哪些文件进入提交。如果真实凭据已经公开，我会先让旧凭据失效并换新，不能只靠删除当前版本的文件。</p>
+</details><details><summary>162　基础题，为什么不把本地能运行的所有文件直接上传？</summary><p>我会把复现项目需要的源码、依赖版本、构建脚本、建表脚本和示例图提交进去。node_modules 和 target 可以重新生成，真实数据库里可能有个人信息。想让同学免编译体验，我另外打了一个带 JAR 的包。这样源码和演示包各自的使用方法都清楚。</p>
+</details><details><summary>163　基础题，怎么保证别人的电脑能构建出网页和后端？</summary><p>我把前端依赖锁文件和 Maven Wrapper 放进仓库。前端用 npm ci 安装依赖，再做类型检查和打包，生成 web/dist。Maven 把这些静态文件放进 Spring Boot 的 JAR。只测试后端还不够，我会从干净目录重新构建，确认首页、接口文档和一笔订单都能跑通。</p>
+</details><details><summary>164　基础题，GitHub 上有代码，为什么还需要部署？</summary><p>GitHub 保存项目文件和变更记录。用户下单时还需要一个持续运行的 Java 服务处理权限、库存和事务，还要能连接数据库。GitHub Pages 可以承载静态页面，运行这套后端需要额外的运行环境。我现在能演示本地启动和提供容器编排配置，没有对外提供线上支付或生产站点。</p>
+</details><details><summary>165　进阶题，公开仓库就可以说采用了开源许可证吗？</summary><p>我会把可见性和许可分开说。这个项目已经在 GitHub 公开源码，当前没有给整个项目指定开源许可证。如果准备开放修改和再分发，我会先核对第三方依赖、示例图和代码的授权范围，再决定采用哪种许可证，并把许可文件放到仓库里。</p>
+</details><details><summary>166　追问，你会怎样用 Docker 部署这个项目？</summary><p>先生成本地配置，把数据库密码、令牌签名密钥和管理员密码保存在仓库之外。Dockerfile 先打包前端，再构建后端，最终用 Java 运行环境启动。Compose 负责应用、MySQL 和 Redis 三个服务的连接与健康检查。启动后我会看容器状态、应用就绪接口，再用隔离数据验证下单和取消。只通过配置检查时，我不会说容器已经部署成功。</p>
+</details><details><summary>167　追问，推送过程中报网络错误，你怎么判断到底成功了没有？</summary><p>我碰到过 Git 连接返回空响应的情况，改用 HTTP/1.1 后推送成功，接下来查询远端时又超时了。我没有急着覆盖重推，而是通过 GitHub 公开接口读取 main 的提交编号和文件树，与本地核对。实际项目里我也会先区分网络、账号授权和分支冲突，分别处理。</p>
+</details><details><summary>168　追问，远端有人先推了提交，你怎么办？</summary><p>我会先 fetch，看远端比本地多了哪些提交。我的修改还没发布时，可以把它们接到远端最新版本后面。遇到同一段代码都改过，我会看两边各自解决什么问题，保留需要的改动，重新跑受影响的测试。没有把握时先和作者确认，避免强推抹掉别人的工作。</p>
+</details><details><summary>169　追问，发布后发现库存逻辑有问题，怎么回退？</summary><p>先根据线上版本和请求编号定位发生问题的提交，判断是否需要暂停下单。如果代码已经共享，我倾向于用 git revert 生成一个反向提交，保留历史，再测试并重新部署。已经写入数据库的订单和库存不会跟着 Git 自动回退，还需要核对订单状态、库存流水或备份，再决定如何修复数据。</p>
+</details><details><summary>170　追问，如何证明 GitHub 上的代码和你演示的一致？</summary><p>我会给出具体的提交链接，比较本地 HEAD 和远端 main，再从对应提交构建。验收时记录 Java 版本、数据库配置类型、测试总数以及首页和关键接口的结果。如果以后接入自动构建，我会把提交编号和产物校验值一起保存，方便从运行包反查源码。自动构建是后续方案，目前项目用本地脚本验证。</p>
+<p>相关资料可查 <a href="https://git-scm.com/docs/gitignore">Git 忽略规则</a>、<a href="https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository">GitHub 仓库许可说明</a> 和 <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages 的用途</a>。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
 <h2>1 分钟 · 快速介绍</h2>
 <p>CampusTrade 是我做的校园二手交易平台。卖家发布闲置，买家下单预留库存，卖家接单，双方面交后由买家确认收货。</p>
 <p>后端用 Java 17、Spring Boot 和 MySQL，Redis 缓存商品详情和热门榜。多人同时下单时，数据库检查库存，扣减成功才能建单。遇到网络重试，就用买家编号和请求号找到原订单。</p>
-<p>本地八人抢一件，只有一单成功。接单出错时，可以用请求编号查日志。我发现订单编号和操作名填错，返回的状态码一样，提示却不同。我把两种情况分别写进接口文档，再用自动化测试逐项核对示例和实际返回。</p>
+<p>本地八人抢一件，只有一单成功。我把源码、测试和部署说明放在了 GitHub 上，保留依赖锁文件和构建脚本，排除了数据库和密钥。面试时可以直接在本地切换买卖双方，演示一笔订单从预订到完成。</p>
 <h2>3 分钟 · 项目深入介绍</h2>
 <p><strong>第一段，约 30 秒</strong></p>
 <p>我想介绍的是 CampusTrade 校园二手交易平台。毕业生在群里出一辆自行车，同时有两个人想买，卖家很难确定该为谁保留、保留多久。我的做法是下单先预留库存，默认给卖家三十分钟接单。截止时间随订单保存，之后改设置也不会改变旧订单的期限。后台每轮查完超时订单再等三十秒，这个间隔可以单独调整。</p>
@@ -3489,7 +3586,10 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <p><strong>第四段，约 30 秒</strong></p>
 <p>我还优化过超时订单扫描。数据库原来就只查编号，Java 却给每个编号都建了一个订单对象。我改成直接接收编号列表，拿一百笔做对照，扫描阶段少建了一百个订单对象。清单生成后买家可能取消订单，所以我保留了关单前的状态复查。</p>
 <p><strong>第五段，约 25 秒</strong></p>
-<p>本地八人抢一件，只有一单成功。我又在临时 MySQL 库里把订单编号设到三十亿，验证大编号能正确处理。每轮最多处理两笔，三笔到期订单先关两笔，再关一笔。多扫一次，库存和通知数都没再增加。</p>
+<p>本地八人抢一件，只有一单成功。我还把源码公开在 GitHub，检查提交范围，排除真实数据库和密钥。克隆后先构建网页，再打包 Java 服务。演示可以用内置数据库，也提供了 MySQL 和 Redis 的容器部署配置。</p>
+<h2>仓库部署 &amp; 开源 · 面试官追问时接着讲</h2>
+<p>我把源码、测试和构建方法一起放到公开仓库里。推送后用远端提交编号核对版本。别人可以在自己的电脑上复现交易，公开仓库本身不会运行这套后端。现在没有给整个项目加开源许可证，所以我在简历里写“源码公开，可本地复现”。</p>
+<p>演示时打开 <a href="https://github.com/wjh-000/CampusTrade">仓库首页</a>，先用订单流程图解释交易，再从项目亮点里的链接跳到库存条件更新和状态判断。需要说明如何运行时，展示启动命令和就绪检查即可。</p>
 <h2>接着演示的 4 个动作</h2>
 <ol>
 <li>打开市集按价格过滤，打开一个商品详情，对应 <code>CatalogService.search</code> 和 <code>MarketCache.detail</code>。</li>
@@ -3498,7 +3598,7 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <li>展示 <code>scripts/smoke.py</code> 的并发屏障和断言。说清“8 个不同账号”与“同一请求发 8 次”分别在测什么。</li>
 </ol>
 <h2>简历写法参考</h2>
-<p><strong>CampusTrade｜校园二手交易与订单管理系统｜个人学习项目</strong></p>
+<p><strong>CampusTrade｜校园二手交易与订单管理系统｜个人学习项目</strong> · <a href="https://github.com/wjh-000/CampusTrade">GitHub 源码</a></p>
 <ul>
 <li>使用 Spring Boot、Spring Security、JWT 和 MyBatis-Plus 实现商品检索、发布管理、面交订单状态流转与站内交易通知。</li>
 <li>基于 MySQL 条件更新、买家与请求号联合唯一键、事务和状态校验处理并发预订与重复取消，使用 Redis 缓存详情和热门列表。</li>
@@ -5671,6 +5771,46 @@ curl.exe -i &quot;$base/api/items?min=300&amp;max=200&quot;
 <p>旧文档中，通用示例与其中 3 次响应一致。新版文档中，按相应字段选取的示例与 8 次响应全部一致。两版接口对这些输入的实际回复相同。这组数字只衡量所选示例的准确性。</p>
 <p><strong>检查范围</strong>　排除本地随机端口产生的服务器地址差别后，文档变化只涉及普通入口的说明和两个入口的 400 响应。未登录返回 401、普通用户访问管理入口返回 403，两个入口查不到订单都返回 404。新版首页加载成功，另在隔离库运行 <code>scripts/smoke.py</code>，注册、商品、权限、8 人竞争 1 件库存、并发取消、重复提交、面交及通知通过。临时 Java 实例已关闭。本轮没有重新验证 Docker 或 MySQL、Redis 联合部署。</p>
 <p><strong>本地打开</strong>　解压到新文件夹，在包含 <code>campus-trade.jar</code> 的目录中用 Java 17 运行。若 18081 已占用，可用 <code>java -jar campus-trade.jar --server.port=18082</code>。启动后打开 <code>http://127.0.0.1:18082/docs</code>，展开普通订单操作接口，在 400 的示例区分别查看编号和操作名的提示。</p>
+<h2>仓库部署 &amp; 开源 · 首次公开源码的验收</h2>
+<p><a href="https://github.com/wjh-000/CampusTrade">公开仓库</a> 的默认分支是 <code>main</code>。以下验收针对<a href="https://github.com/wjh-000/CampusTrade/commit/a22c66fb428bd82fb7a5f058d31edab913662977">首笔提交 a22c66f</a>，补充资料作为后续文档提交单独记录。</p>
+<table>
+<thead>
+<tr>
+<th>验收内容</th>
+<th>实际结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>独立仓库</td>
+<td>Git 根目录为 CampusTrade。排除真实数据库、环境变量文件、依赖目录、日志和 JAR</td>
+</tr>
+<tr>
+<td>远端可见性</td>
+<td>匿名读取 GitHub 公开接口，确认公开、默认分支 main、共 127 个版本文件。远端提交和文件树编号与本地相同</td>
+</tr>
+<tr>
+<td>干净构建</td>
+<td>从同一提交创建独立本地克隆。使用 Node.js 24.16.0 安装已缓存的锁定依赖，类型检查和 Vite 构建通过。使用 JDK 24.0.2 编译为 Java 17，运行 Maven 离线打包</td>
+</tr>
+<tr>
+<td>自动化测试</td>
+<td>195/195 通过，失败、错误、跳过均为 0。前端 6 项资源与打进 JAR 的内容一致</td>
+</tr>
+<tr>
+<td>启动与业务</td>
+<td>用 Java 17 启动新构建的 JAR，使用隔离 H2 库。首页与 Swagger UI 可访问，订单 400 示例核对 8/8，401、403、404 以及并发下单、重复提交、取消回补与面交验收均通过</td>
+</tr>
+<tr>
+<td>范围</td>
+<td>首次匿名 Git 克隆测试中出现连接重置或超时。上面的构建使用相同提交的独立本地克隆。此项没有在公网部署应用，也不代表已经在全新主机下载过每一个依赖</td>
+</tr>
+</tbody>
+</table>
+<p><strong>如何复查当前版本</strong>　进入仓库目录运行下面两条命令。第一条打印本地提交编号，第二条读取 GitHub 的 main 分支。比较两行中的长编号。后续有新提交时，请使用当次编号核对。</p>
+<pre><code class="language-sh">git rev-parse HEAD
+git ls-remote origin refs/heads/main
+</code></pre>
 </article><article id="part6"><h1>06 工程化迭代记录</h1>
 <h2>首版已交付</h2>
 <p>版本 1.0.0，包含七个业务模块、预编译包、运行说明、前端、后端、数据库脚本、测试、Docker 部署文件和四份学习材料。基线的测试与已知限制见第 05 章。后续记录以这里最新的轮次为准。</p>
@@ -6610,4 +6750,9 @@ examples = {
 <p><strong>验收</strong>　专项 23/23，完整回归 195/195。两版各发送相同的 8 个错误请求，实际响应与相应文档示例一致的次数从 3 次变为 8 次。详见第 05 章。</p>
 <p><strong>新增面试考点与追问</strong>　同为 400 为什么分两个示例？为什么普通取消和管理员取消只能共用部分说明？如何发现接口文档过时？第 03 章第 156–158 题给出口语回答，第 01 章、第 02 章第 42 节以及第 04 章的 1 分钟和 3 分钟讲稿均已更新。</p>
 <p><strong>交付状态</strong>　根据用户要求，在第 32 轮停止自动迭代，保留首版归档和第 1 至 32 轮代码补丁。</p>
+<h2>GitHub 首次发布 · 仓库部署 &amp; 开源</h2>
+<p><strong>交付范围</strong>　在 <a href="https://github.com/wjh-000/CampusTrade">wjh-000/CampusTrade</a> 创建公开仓库。项目目录独立初始化 Git，保留原有 32 轮记录和逐轮补丁，旧版本没有补造提交历史。本次发布不重启定时迭代。</p>
+<p><strong>工程文件</strong>　<code>.gitignore</code> 排除本机配置、数据库和构建产物。<code>.gitattributes</code> 区分脚本和图片的处理规则。<code>README.md</code> 面向项目展示，保留源码跳转、快速构建和并发验证方法。部署细节见 <code>docs/运行与部署.md</code>。本地交付包仍提供预编译 JAR。</p>
+<p><strong>材料更新</strong>　第 01 章补充从仓库启动的流程。第 02 章第 43 节讲解暂存区、提交、远端分支、复现与许可证。第 03 章第 159–170 题覆盖发布流程、凭据处理、构建、部署、协作冲突、回退与源码许可。第 04 章同步更新 1 分钟和 3 分钟口述稿，并增加仓库展示建议。首次公开提交的验收见第 05 章。</p>
+<p><strong>后续同步</strong>　已授权的本地工作区在收到迭代要求后，先核对远端，完成修改与测试，再同步资料、提交、推送并核对远端版本。普通本地编辑不会自行发布。克隆到其他电脑时不会继承本机 Git 配置或认证信息。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>
