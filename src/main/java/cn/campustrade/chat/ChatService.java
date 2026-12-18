@@ -16,6 +16,7 @@ public class ChatService {
     public record History(Summary room, List<Message> messages, boolean hasMore) {}
     public record Changed(long buyer, long seller) {}
 
+    private final BundleMapper bundles;
     private final ChatMapper chats;
     private final ItemMapper items;
     private final AccountMapper accounts;
@@ -23,7 +24,8 @@ public class ChatService {
     private final ApplicationEventPublisher events;
 
     public ChatService(ChatMapper chats, ItemMapper items, AccountMapper accounts,
-                       TradeOrderMapper orders, ApplicationEventPublisher events) {
+                       TradeOrderMapper orders, ApplicationEventPublisher events, BundleMapper bundles) {
+        this.bundles = bundles;
         this.orders = orders;
         this.chats = chats;
         this.items = items;
@@ -37,7 +39,7 @@ public class ChatService {
         if (item == null || !"ACTIVE".equals(item.status)) throw Problem.missing();
         if (item.sellerId == user) throw Problem.bad("不能给自己发私信");
         if (!accounts.selectById(item.sellerId).enabled) throw Problem.conflict("卖家已停用");
-        return getOrCreate(user, itemId, user, item.sellerId);
+        return getOrCreate(user, itemId, user, item.sellerId, 0);
     }
 
     @Transactional
@@ -49,15 +51,15 @@ public class ChatService {
         }
         var item = items.lock(order.itemId);
         if ("BLOCKED".equals(item.status)) throw Problem.conflict("商品已封禁");
-        return getOrCreate(user, order.itemId, order.buyerId, order.sellerId);
+        return getOrCreate(user, order.itemId, order.buyerId, order.sellerId, bundles.purchased(id) == null ? 0 : id);
     }
 
     // 两个入口都先锁商品。卖家从订单发起时也使用原买家编号，避免把同一段对话拆成两份。
-    private Summary getOrCreate(long user, long itemId, long buyer, long seller) {
-        var room = chats.find(itemId, buyer);
+    private Summary getOrCreate(long user, long itemId, long buyer, long seller, long context) {
+        var room = chats.find(itemId, buyer, context);
         if (room == null) {
-            chats.open(itemId, buyer, seller);
-            room = chats.find(itemId, buyer);
+            chats.open(itemId, buyer, seller, context);
+            room = chats.find(itemId, buyer, context);
         }
         return chats.summary(user, room.id());
     }

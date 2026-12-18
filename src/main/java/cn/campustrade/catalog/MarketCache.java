@@ -40,17 +40,24 @@ public class MarketCache {
     private String key(long id) { return "ct:v1:item:" + id; }
 
     public Item detail(long id) {
-        return load(key(id), new TypeReference<>() {}, 300, () -> {
+        Item cached = load(key(id), new TypeReference<>() {}, 300, () -> {
             var item = items.selectById(id);
             if (item == null || !"ACTIVE".equals(item.status)) return null;
             items.attachImages(List.of(item));
             return item;
         });
+        // 命中旧缓存也校验当前账号状态，覆盖提交和并发回填之间的时间窗口。
+        return cached != null && items.available(cached.sellerId) ? cached : null;
     }
 
     public List<Item> hot() {
-        return load(HOT, new TypeReference<>() {}, 60, () -> items.selectList(new QueryWrapper<Item>()
-                .eq("status", "ACTIVE").gt("stock", 0).orderByDesc("sales", "id").last("LIMIT 6")));
+        List<Item> cached = load(HOT, new TypeReference<>() {}, 60, () -> items.selectList(new QueryWrapper<Item>()
+                .eq("status", "ACTIVE").gt("stock", 0)
+                .inSql("seller_id","SELECT id FROM account WHERE enabled=TRUE")
+                .orderByDesc("sales", "id").last("LIMIT 6")));
+        if (cached.isEmpty()) return cached;
+        var active = items.activeSellers(cached.stream().map(i -> i.sellerId).distinct().toList());
+        return cached.stream().filter(i -> active.contains(i.sellerId)).toList();
     }
 
     private <T> T load(String key, TypeReference<T> type, int ttl, Supplier<T> database) {

@@ -30,6 +30,7 @@ public class CatalogService {
                        @NotNull @Min(0) @Max(9999) Integer stock, Integer version,
                        @Size(max=5) List<@NotNull @Pattern(regexp=IMAGE_ID) String> gallery) {}
 
+    private final WaitList waiting;
     private final ItemMapper items;
     private final PhotoMapper photos;
     private final MarketCache cache;
@@ -37,7 +38,8 @@ public class CatalogService {
     private final CommunityMapper community;
 
     public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites,
-                          CommunityMapper community) {
+                          CommunityMapper community, WaitList waiting) {
+        this.waiting = waiting;
         this.community = community;
         this.favorites = favorites;
         this.items = items;
@@ -50,7 +52,8 @@ public class CatalogService {
         validateSearch(q, min, max);
         var where = new QueryWrapper<Item>();
         if (owner != null) where.eq("seller_id", owner);
-        else if (!admin) where.eq("status", "ACTIVE").gt("stock", 0);
+        else if (!admin) where.eq("status", "ACTIVE").gt("stock", 0)
+                .inSql("seller_id","SELECT id FROM account WHERE enabled=TRUE");
         if (!q.isBlank()) {
             String term = q.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_");
             where.apply("LOWER(title) LIKE LOWER({0}) ESCAPE '!'", "%" + term + "%");
@@ -114,6 +117,7 @@ public class CatalogService {
         item.location = form.location.strip();
         BigDecimal previous = item.price;
         item.price = form.price;
+        int added = id == null ? 0 : form.stock - item.stock;
         item.stock = form.stock;
         item.cover = form.cover;
         item.updatedAt = now;
@@ -121,9 +125,13 @@ public class CatalogService {
             items.insert(item);
             // 仅首次发布触发。通知写入和商品入库共用一个事务。
             String preview = item.title + " · ¥" + item.price.toPlainString() + "（#" + item.id + "）";
-            community.notifyFollowers(owner,"关注上新 · " + preview + "，去关注动态查看",now);
-            community.notifyWanted(item,"求购匹配 · " + preview + "，去求购广场查看",now);
-        } else items.updateById(item);
+            community.notifyFollowers(owner,item.id,"关注上新 · " + preview + "，去关注动态查看",now);
+            community.notifyWanted(item,null,"求购匹配 · " + preview + "，去求购广场查看",now);
+        } else {
+            items.updateById(item);
+            // 改回原价也不能复活旧协议。
+            if (previous.compareTo(item.price) != 0) items.retireBids(id,now);
+        }
         if (id != null) items.clearImages(id);
         for (int index = 0; index < item.gallery.size(); index++) {
             items.addImage(item.id, index + 1, item.gallery.get(index));
@@ -131,9 +139,11 @@ public class CatalogService {
         if (previous != null && form.price.compareTo(previous) < 0
                 && "ACTIVE".equals(item.status) && item.stock > 0) {
             // 价格与提醒一起提交，同价编辑、下架或无库存时都不打扰收藏者。
+            community.notifyWanted(item,previous,"求购匹配 · " + item.title + " 已降至 ¥" + item.price,now);
             favorites.notifyDrop(item.id, "收藏降价 · " + item.title + "（#" + item.id + "）从 ¥"
                     + previous.toPlainString() + " 降至 ¥" + form.price.toPlainString() + "，去收藏夹查看", now);
         }
+        if (added > 0) waiting.release(item.id,added);
         cache.evictOnCommit(item.id);
         return item;
     }
@@ -141,12 +151,22 @@ public class CatalogService {
     @Transactional
     public Item status(long actor, long id, boolean admin, boolean active) {
         Item item = owned(actor, id, admin);
+        boolean relisted = active && !"ACTIVE".equals(item.status) && item.stock > 0;
         item.status = active ? "ACTIVE" : admin ? "BLOCKED" : "OFFLINE";
         item.updatedAt = System.currentTimeMillis();
         item.version++;
         items.updateById(item);
+        if (!active) items.retireBids(id,item.updatedAt);
+        if (relisted && items.available(item.sellerId)) {
+            community.notifyWanted(item,null,"求购匹配 · " + item.title + " 重新上架，¥" + item.price,item.updatedAt);
+            waiting.release(item.id,item.stock);
+        }
         cache.evictOnCommit(id);
         return item;
+    }
+
+    public void sellerChanged(long seller) {
+        items.bySeller(seller).forEach(cache::evictOnCommit);
     }
 
     private void validateImages(long owner, String cover, List<String> gallery) {

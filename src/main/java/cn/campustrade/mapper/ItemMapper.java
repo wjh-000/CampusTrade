@@ -10,6 +10,26 @@ public interface ItemMapper extends BaseMapper<Item> {
     @Select("SELECT * FROM item WHERE id=#{id} FOR UPDATE")
     Item lock(long id);
 
+    @Select("SELECT COUNT(*) FROM account WHERE id=#{id} AND enabled=TRUE")
+    boolean available(long id);
+
+    @Select("SELECT id FROM item WHERE seller_id=#{seller}")
+    List<Long> bySeller(long seller);
+
+    @Select("""
+        <script>
+        SELECT id FROM account WHERE enabled=TRUE AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    Set<Long> activeSellers(@Param("ids") List<Long> ids);
+
+    @Update("""
+        UPDATE trade_bid SET state='STALE', revision=revision+1
+        WHERE item_id=#{id} AND state IN ('OFFER','COUNTER','AGREED') AND expires>#{now}
+        """)
+    void retireBids(long id, long now);
+
     record Image(long itemId, String imageId) {}
 
     @Select("""

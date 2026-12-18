@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS notice (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id BIGINT NOT NULL,
   order_id BIGINT,
+  item_id BIGINT,
   body VARCHAR(256) NOT NULL,
   seen BOOLEAN NOT NULL DEFAULT FALSE,
   created_at BIGINT NOT NULL,
@@ -100,10 +101,11 @@ CREATE TABLE IF NOT EXISTS chat_room (
   buyer_id BIGINT NOT NULL,
   seller_id BIGINT NOT NULL,
   last_id BIGINT,
+  context_order BIGINT DEFAULT 0 NOT NULL,
   FOREIGN KEY (item_id) REFERENCES item(id),
   FOREIGN KEY (buyer_id) REFERENCES account(id),
   FOREIGN KEY (seller_id) REFERENCES account(id),
-  UNIQUE (item_id, buyer_id),
+  CONSTRAINT uk_room_context UNIQUE (item_id, buyer_id, context_order),
   INDEX idx_chat_buyer (buyer_id, last_id),
   INDEX idx_chat_seller (seller_id, last_id)
 );
@@ -352,4 +354,46 @@ CREATE TABLE IF NOT EXISTS bundle_purchase (
   bundle_id BIGINT NOT NULL,
   FOREIGN KEY (order_id) REFERENCES trade_order(id),
   FOREIGN KEY (bundle_id) REFERENCES graduation_bundle(id)
+);
+
+-- 每次面交的时限及核验只属于一张订单。验证码不以明文落库。
+CREATE TABLE IF NOT EXISTS handover (
+  order_id BIGINT PRIMARY KEY,
+  deadline BIGINT NOT NULL,
+  reminded BOOLEAN DEFAULT FALSE NOT NULL,
+  applicant BIGINT,
+  revision INT DEFAULT 0 NOT NULL,
+  code_hash VARCHAR(64),
+  validity BIGINT,
+  attempts INT DEFAULT 0 NOT NULL,
+  verified BOOLEAN DEFAULT FALSE NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  INDEX idx_deadline (reminded, deadline)
+);
+
+CREATE TABLE IF NOT EXISTS trade_bid (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  item_id BIGINT NOT NULL,
+  buyer_id BIGINT NOT NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  list_price DECIMAL(10,2) NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  revision INT NOT NULL,
+  expires BIGINT NOT NULL,
+  order_id BIGINT UNIQUE,
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  FOREIGN KEY (buyer_id) REFERENCES account(id),
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  INDEX idx_bid_buyer (buyer_id,id),
+  INDEX idx_bid_item (item_id,buyer_id,state)
+);
+
+CREATE TABLE IF NOT EXISTS wait_entry (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  item_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  FOREIGN KEY (item_id) REFERENCES item(id),
+  FOREIGN KEY (user_id) REFERENCES account(id),
+  UNIQUE (item_id,user_id),
+  INDEX idx_queue (item_id,id)
 );

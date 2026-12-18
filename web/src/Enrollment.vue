@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { schools } from './api'
 import { ref, onMounted } from 'vue'
 import { api, user, date, toast, type Page } from './api'
 import Pager from './Pager.vue'
@@ -139,9 +140,11 @@ onMounted(() => load())
             required
             minlength="2"
             maxlength="48"
+            list="schools"
             v-model.trim="school"
             placeholder="例如 星河大学"
         /></label>
+        <datalist id="schools"><option v-for="s in schools" :key="s" :value="s" /></datalist>
         <button class="primary" :disabled="busy">提交校园认证</button>
       </form>
     </div>

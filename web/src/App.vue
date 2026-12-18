@@ -17,6 +17,7 @@ import { api, user, toast, message, clearSession, type Account } from './api'
 import Enrollment from './Enrollment.vue'
 import HelpDesk from './HelpDesk.vue'
 import Modal from './Modal.vue'
+import { campuses } from './api'
 import Market from './Market.vue'
 import Editor from './Editor.vue'
 import Board from './Board.vue'
@@ -61,7 +62,13 @@ const busy = ref(false)
 const credentials = reactive({ username: '', password: '', nickname: '', campus: '' })
 let timer: number
 
+const initialItem = ref<number>()
+function visitItem(id: number) {
+  go('market')
+  initialItem.value = id
+}
 function go(target: string) {
+  initialItem.value = undefined
   message.value = ''
   modal.value = ''
   if (!user.value && target !== 'market') return openAccount()
@@ -231,6 +238,7 @@ onUnmounted(() => clearInterval(timer))
       v-if="view === 'market' || view === 'mine' || view === 'favorites'"
       :key="revision"
       :mode="view"
+      :initial-item="initialItem"
       :expire-minutes="config?.expireMinutes"
       :q="submitted"
       @go="go"
@@ -256,6 +264,7 @@ onUnmounted(() => clearInterval(timer))
       :key="view"
       :refresh="revision"
       :view="view"
+      @item="visitItem"
       @changed="refreshCount"
       @chat="chat"
       @wallet="go('wallet')"
@@ -307,7 +316,15 @@ onUnmounted(() => clearInterval(timer))
       </template>
       <template v-if="modal !== 'login'">
         <label>昵称<input v-model.trim="credentials.nickname" maxlength="32" required /></label>
-        <label>学校或校区<input v-model.trim="credentials.campus" maxlength="48" required /></label>
+        <label
+          >学校或校区<input
+            list="campuses"
+            placeholder="输入名称搜索或自行填写"
+            v-model.trim="credentials.campus"
+            maxlength="48"
+            required
+        /></label>
+        <datalist id="campuses"><option v-for="c in campuses" :key="c" :value="c" /></datalist>
       </template>
       <button class="primary" :disabled="busy">
         {{ modal === 'profile' ? '保存修改' : modal === 'login' ? '登录' : '注册并登录' }}

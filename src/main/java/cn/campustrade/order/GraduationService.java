@@ -22,12 +22,15 @@ public class GraduationService {
     public record Purchase(@NotNull @Positive @Digits(integer=7,fraction=2) BigDecimal expectedTotal,
                            @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId) {}
 
+    private final cn.campustrade.catalog.WaitList waiting;
     private final BundleMapper bundles;
     private final ItemMapper items;
     private final AccountMapper users;
     private final MarketCache cache;
 
-    public GraduationService(BundleMapper bundles, ItemMapper items, AccountMapper users, MarketCache cache) {
+    public GraduationService(BundleMapper bundles, ItemMapper items, AccountMapper users, MarketCache cache,
+                             cn.campustrade.catalog.WaitList waiting) {
+        this.waiting = waiting;
         this.bundles = bundles;
         this.items = items;
         this.users = users;
@@ -129,6 +132,7 @@ public class GraduationService {
         for (var line : bundles.lines(List.of(id))) {
             int changed = completed ? items.sold(line.itemId(),1,now) : items.release(line.itemId(),1,now);
             if (changed != 1) throw Problem.conflict("清仓商品库存更新失败");
+            if (!completed) waiting.release(line.itemId(),1);
             cache.evictOnCommit(line.itemId());
         }
         return true;

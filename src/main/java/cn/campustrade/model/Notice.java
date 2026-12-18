@@ -8,6 +8,7 @@ public class Notice {
     public Long id;
     public Long userId;
     public Long orderId;
+    public Long itemId;
     public String body;
     public Boolean seen;
     public Long createdAt;

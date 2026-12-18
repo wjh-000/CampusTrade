@@ -17,7 +17,7 @@ import static org.mockito.Mockito.*;
 class OrderListTest {
     private final TradeOrderMapper orders = mock(TradeOrderMapper.class);
     private final OrderService service = new OrderService(null, orders, null, null, null,
-            new OrderTiming(30, 30000), null, null, mock(GraduationService.class));
+            new OrderTiming(30, 30000), null, null, mock(GraduationService.class), null, null, null);
 
     @ParameterizedTest(name = "用户 {0}，查看卖单 {1}")
     @CsvSource({"42, false, buyer_id", "42, true, seller_id", ", false, "})

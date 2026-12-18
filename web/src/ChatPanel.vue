@@ -5,7 +5,10 @@ import { api, date, user, type Page } from './api'
 import Cover from './Cover.vue'
 import Pager from './Pager.vue'
 
+import Timeline from './Timeline.vue'
+const order = ref<number>()
 interface Room {
+  contextOrder: number
   id: number
   title: string
   cover: string
@@ -128,6 +131,7 @@ list()
 </script>
 
 <template>
+  <Timeline v-if="order" :id="order" @close="order = undefined" />
   <div class="conversations" :class="{ chosen: selected }">
     <aside>
       <div v-if="!rooms?.total" class="empty">
@@ -163,6 +167,9 @@ list()
         <div class="grow">
           <h3>{{ room?.peer }}</h3>
           <small>{{ room?.title }}</small>
+          <button class="link" v-if="room?.contextOrder" @click="order = room.contextOrder">
+            整包明细 #{{ room.contextOrder }}
+          </button>
         </div>
         <small>{{ online ? '已连接' : '重连中' }}</small>
       </div>

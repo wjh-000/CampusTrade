@@ -49,7 +49,7 @@ public class TradeController {
     }
 
     @Operation(summary="预订商品，可选用一场秒杀或一张已领优惠券",
-            description="expectedPrice 是商品原单价，promotionId 可省略。折后总额由服务端计算。重试使用相同请求号，改数量或活动需换号。")
+            description="expectedPrice 是商品原单价，promotionId 可省略。议价时传 bidId，只允许单件且不能叠加活动。折后总额由服务端计算。重试使用相同请求号，改数量或活动需换号。")
     @PostMapping("/orders")
     public Api<TradeOrder> create(@AuthenticationPrincipal Account user,
                                   @Valid @RequestBody OrderService.Checkout request) {
@@ -88,10 +88,10 @@ public class TradeController {
 
             - ACCEPT 接单。仅卖家可对 PENDING（待接单）订单操作。服务器时间必须早于 expiresAt（毫秒时间戳）。
               恰好到期或已超时，即使仍显示待接单也返回 409。非卖家返回 403。
-            - COMPLETE 确认收货。仅买家可对 ACCEPTED（已接单）订单操作。请在线下面交后确认，成功后变为 COMPLETED（已完成）。
+            - COMPLETE 确认收货。仅买家可对 ACCEPTED（已接单）订单操作。请在线下面交后确认，生成取货码后须先由卖家核验，成功后变为 COMPLETED（已完成）。
               对已存在的订单先检查身份，非买家返回 403。买家重复确认返回 409，尚未接单、已取消或已超时也返回 409。
             - CANCEL 取消。买卖双方都能取消 PENDING 或 ACCEPTED（待面交）的订单，成功后归还库存并通知双方。
-              管理员处理他人订单请使用管理入口。
+              管理员处理他人订单请使用管理入口。取货码核验成功后仅管理员可以取消。
             """,
         responses = {
             @ApiResponse(responseCode = "200", description = "返回更新后的订单。data.status 分别为接单 ACCEPTED、确认收货 COMPLETED、取消 CANCELLED",

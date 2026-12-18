@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory() as directory:
                        cwd=ROOT/"scripts", env=env, check=True)
         subprocess.run([sys.executable, "community-smoke.py", env["APP_PORT"]],
                        cwd=ROOT/"scripts", env=env, check=True)
+        subprocess.run([sys.executable, "exchange-smoke.py", env["APP_PORT"]],
+                       cwd=ROOT/"scripts", env=env, check=True)
         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
             assert response.status == 200
         assert redis("ping") == "PONG"

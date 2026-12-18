@@ -24,10 +24,17 @@ public class OrderService {
     private final PromotionService promotions;
     private final GraduationService graduation;
     private final long ttl;
+    private final Bargains bids;
+    private final Handover handover;
+    private final cn.campustrade.catalog.WaitList waiting;
 
     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
                         NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet,
-                        PromotionService promotions, GraduationService graduation) {
+                        PromotionService promotions, GraduationService graduation, Bargains bids,
+                        Handover handover, cn.campustrade.catalog.WaitList waiting) {
+        this.bids = bids;
+        this.handover = handover;
+        this.waiting = waiting;
         this.graduation = graduation;
         this.promotions = promotions;
         this.wallet = wallet;
@@ -42,7 +49,10 @@ public class OrderService {
     public record Checkout(@NotNull @Positive Long itemId, @Min(1) @Max(99) int quantity,
                            @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal expectedPrice,
                            @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId,
-                           @Positive Long promotionId) {
+                           @Positive Long promotionId, @Positive Long bidId) {
+        public Checkout(Long itemId, int quantity, BigDecimal expectedPrice, String requestId, Long promotionId) {
+            this(itemId,quantity,expectedPrice,requestId,promotionId,null);
+        }
         public Checkout(Long itemId, int quantity, BigDecimal expectedPrice, String requestId) {
             this(itemId, quantity, expectedPrice, requestId, null);
         }
@@ -54,7 +64,7 @@ public class OrderService {
         if (prior != null) {
             if (graduation.purchased(prior.id) != null || !prior.itemId.equals(req.itemId) || prior.quantity != req.quantity
                     || prior.unitPrice.compareTo(req.expectedPrice) != 0
-                    || !promotions.matches(prior.id, req.promotionId)) {
+                    || !bids.matches(prior.id,req.bidId) || !promotions.matches(prior.id, req.promotionId)) {
                 throw Problem.conflict("相同请求号不能用于不同订单");
             }
             return prior;
@@ -82,9 +92,14 @@ public class OrderService {
         order.status = "PENDING";
         order.createdAt = order.updatedAt = now;
         order.expiresAt = now + ttl;
+        if (req.bidId != null) {
+            if (req.quantity != 1 || req.promotionId != null) throw Problem.bad("议价仅限单件，不可叠加优惠");
+            bids.price(order,req.bidId);
+        }
         Promotion rule = promotions.apply(order, req.promotionId);
         orders.insert(order);
         promotions.bind(order, rule);
+        if (req.bidId != null) bids.bind(order.id,req.bidId);
         announce(order, "已下单，等待卖家接单");
         cache.evictOnCommit(item.id);
         return order;
@@ -124,7 +139,7 @@ public class OrderService {
         if (order == null) throw Problem.missing();
         long now = System.currentTimeMillis();
         String target = OrderPolicy.next(order, action, actor, admin, now);
-        return apply(order, target, now);
+        return apply(order, target, now, admin);
     }
 
     /** 每张过期单独立提交，避免一批中某张被抢先处理影响其他订单。 */
@@ -132,11 +147,12 @@ public class OrderService {
     public void expire(long id, long now) {
         var order = orders.lock(id);
         if (order != null && "PENDING".equals(order.status) && order.expiresAt <= now) {
-            apply(order, "EXPIRED", now);
+            apply(order, "EXPIRED", now, false);
         }
     }
 
-    private TradeOrder apply(TradeOrder order, String target, long now) {
+    private TradeOrder apply(TradeOrder order, String target, long now, boolean admin) {
+        handover.transition(order,target,now,admin);
         // 同时取消、确认或超时，只有成功更新状态的事务能改变库存及发送通知。
         if (orders.transition(order.id, order.status, target, now) != 1) {
             throw Problem.conflict("订单状态已变化，请刷新");
@@ -148,6 +164,7 @@ public class OrderService {
                 if (!graduation.finish(order.id,false,now)) {
                     if (items.release(order.itemId, order.quantity, now) != 1) throw Problem.missing();
                     promotions.restore(order.id);
+                    waiting.release(order.itemId,order.quantity);
                 }
                 yield "EXPIRED".equals(target) ? "已超时，库存已释放" : "已取消，库存已释放";
             }

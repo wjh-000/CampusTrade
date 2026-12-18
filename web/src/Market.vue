@@ -39,6 +39,7 @@ import {
   type Item,
   type Page,
 } from './api'
+import Showcase from './Showcase.vue'
 import Community from './Community.vue'
 import Graduation from './Graduation.vue'
 import Offers from './Offers.vue'
@@ -52,9 +53,10 @@ import Reputation from './Reputation.vue'
 
 const {
   mode,
+  initialItem,
   q = '',
   expireMinutes,
-} = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
+} = defineProps<{ initialItem?: number; mode: string; q?: string; expireMinutes?: number }>()
 const emit = defineEmits<{ go: [string]; chat: [number]; login: []; changed: [] }>()
 const icons = [LayoutGrid, MonitorSmartphone, BookOpen, Coffee, Volleyball, Bike, Boxes]
 const tabs = { '': '全部', ...categories }
@@ -94,6 +96,7 @@ const feeds = {
   wants: ['求购广场', Megaphone],
   following: ['关注动态', UsersRound],
   graduation: ['毕业季', GraduationCap],
+  soldOut: ['售罄候补', PackageOpen],
 } as const
 const feed = ref<keyof typeof feeds>('market')
 const seller = ref<Seller>()
@@ -107,6 +110,7 @@ async function follow() {
       '/community/follows/' + profile.id,
       profile.following ? 'DELETE' : 'PUT',
     )
+    profile.followers += profile.following ? 1 : -1
     toast(profile.following ? '已关注，上新时会收到通知' : '已取消关注')
   } finally {
     following.value = false
@@ -118,7 +122,11 @@ const community = computed(() =>
     : undefined,
 )
 const standalone = computed(
-  () => Boolean(community.value) || feed.value === 'graduation' || feed.value === 'deals',
+  () =>
+    feed.value === 'soldOut' ||
+    Boolean(community.value) ||
+    feed.value === 'graduation' ||
+    feed.value === 'deals',
 )
 function ordered() {
   emit('changed')
@@ -235,12 +243,13 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
     browsing || typeof row === 'number' || 'itemId' in row ? await api<Item>('/items/' + id) : row
   if (version !== detailSeq) return
   const personalized = browsing && user.value && user.value.id !== item.sellerId
-  const [favorite, promos, profile] = await Promise.all([
+  const [favorite, promos, profile, position] = await Promise.all([
     user.value && browsing ? api<boolean>('/favorites/' + id) : false,
     personalized ? api<Page<Offer>>('/promotions?itemId=' + id) : undefined,
     personalized
       ? api<Seller>('/community/sellers/' + item.sellerId).catch(() => undefined)
       : undefined,
+    personalized ? api<number>('/waiting/' + id) : 0,
     // 足迹写入失败不阻塞看商品。等待响应可避免立即切到足迹页时读到旧列表。
     personalized ? api('/me/history/' + id, 'PUT').catch(() => undefined) : undefined,
   ])
@@ -253,6 +262,8 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
   if (preferred && !chosen.value && personalized) {
     toast('此优惠当前不可用，未选中优惠，请确认价格')
   }
+  place.value = position
+  bidAmount.value = undefined
   seller.value = profile
   saved.value = favorite
   detail.value = item
@@ -320,7 +331,35 @@ async function change(row: Item) {
   await load(page.value.page)
   toast(active ? '商品已上架' : '商品已下架')
 }
-onMounted(() => load())
+const place = ref(0)
+const bidAmount = ref<number>()
+async function join() {
+  if (!detail.value || busy.value) return
+  const item = detail.value.id
+  busy.value = true
+  try {
+    const next = await api<number>('/waiting/' + item + '?join=' + !place.value, 'PUT')
+    if (detail.value?.id === item) place.value = next
+    toast(next ? '已加入候补，到货后站内通知' : '已退出候补')
+  } finally {
+    busy.value = false
+  }
+}
+async function offerPrice() {
+  if (!detail.value || busy.value) return
+  busy.value = true
+  try {
+    await api('/bids', 'POST', { itemId: detail.value.id, amount: bidAmount.value })
+    extra.value = ''
+    toast('报价已发送，请到订单 → 我的议价查看')
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(() => {
+  load()
+  if (initialItem) inspect(initialItem)
+})
 </script>
 <template>
   <div v-if="mode === 'market' && !q" class="feeds" aria-label="市集频道">
@@ -347,6 +386,7 @@ onMounted(() => load())
   <p class="section muted" v-if="feed === 'recommendations'">
     参考你近 30 天浏览的品类、收藏和已完成订单。暂无偏好时，优先展示热门商品。
   </p>
+  <Showcase v-if="feed === 'soldOut'" @inspect="inspect" />
   <Community v-if="community" :key="community" :mode="community" @inspect="inspect" />
   <Graduation v-if="feed === 'graduation'" @ordered="ordered" @inspect="inspect" />
   <Offers v-if="feed === 'deals'" @show="(o) => inspect(o, o.id)" />
@@ -532,6 +572,7 @@ onMounted(() => load())
         </button>
       </div>
       <div v-if="browsing && user && user.id !== detail.sellerId" class="row between">
+        <button class="link" v-if="seller" @click="extra = 'profile'">卖家主页</button>
         <button class="link" @click="extra = 'credit'">查看卖家信用</button>
         <button
           class="link red"
@@ -556,6 +597,19 @@ onMounted(() => load())
         </button>
         <button class="soft grow" @click="contact(detail.id)"><MessageCircle />私聊卖家</button>
       </div>
+      <div class="row between" v-if="seller && (!detail.stock || place)">
+        <small>{{ place ? '候补第 ' + place + ' 位' : '到货按顺序通知，不预留库存' }}</small>
+        <button class="soft" :disabled="busy" @click="join">
+          {{ place ? '退出候补' : '加入候补' }}
+        </button>
+      </div>
+      <button
+        v-if="seller && detail.stock && detail.price > 0.01"
+        class="soft"
+        @click="extra = 'bid'"
+      >
+        我要议价
+      </button>
       <template v-if="browsing && user?.id !== detail.sellerId && detail.stock">
         <form @submit.prevent="checkout" class="stack">
           <div class="stack savings" v-if="offers.length">
@@ -625,10 +679,50 @@ onMounted(() => load())
 
   <Modal
     v-if="detail && extra"
-    :title="extra === 'credit' ? '卖家信用' : '举报商品'"
+    :title="
+      extra === 'bid'
+        ? '单件议价'
+        : extra === 'profile'
+          ? '卖家主页'
+          : extra === 'credit'
+            ? '卖家信用'
+            : '举报商品'
+    "
     @close="extra = ''"
   >
     <Reputation v-if="extra === 'credit'" :id="detail.sellerId" />
+    <div v-else-if="extra === 'profile' && seller" class="stack">
+      <div class="row between">
+        <strong>{{ seller.nickname }} · {{ seller.followers }} 人关注</strong>
+        <button class="link" :disabled="following" @click="follow">
+          {{ seller.following ? '取消关注' : '关注卖家' }}
+        </button>
+      </div>
+      <Showcase
+        :seller="seller.id"
+        @inspect="
+          (id) => {
+            extra = ''
+            inspect(id)
+          }
+        "
+      />
+      <Reputation :id="seller.id" />
+    </div>
+    <form v-else-if="extra === 'bid'" class="stack" @submit.prevent="offerPrice">
+      <strong>{{ detail.title }} · 标价 ¥{{ money(detail.price) }}</strong>
+      <label
+        >我的报价（元）<input
+          type="number"
+          required
+          min="0.01"
+          :max="(detail.price - 0.01).toFixed(2)"
+          step="0.01"
+          v-model.number="bidAmount"
+      /></label>
+      <small>24 小时内有效，限一件，不锁库存，不能叠加优惠。进度在订单 → 我的议价。</small>
+      <button class="primary" :disabled="busy">发送报价</button>
+    </form>
     <form v-else class="stack" @submit.prevent="report">
       <strong>{{ detail.title }} · #{{ detail.id }}</strong>
       <label
@@ -649,7 +743,7 @@ onMounted(() => load())
 <style scoped>
 .feeds {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 6px;
   margin: 22px 0;
   padding: 5px;
@@ -681,7 +775,7 @@ onMounted(() => load())
 }
 @media (max-width: 980px) {
   .feeds {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 620px) {

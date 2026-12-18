@@ -74,6 +74,7 @@ public class ReportService {
                 var update = new UpdateWrapper<Account>().eq("id", item.sellerId).ne("role_name", "ADMIN")
                         .set("enabled", false).setSql("token_version=token_version+1");
                 if (accounts.update(null, update) != 1) throw Problem.bad("不能停用管理账号");
+                catalog.sellerChanged(item.sellerId);
             }
             catalog.status(admin, item.id, true, false);
             outcome = suspend ? "已封禁商品并停用卖家账号" : "已封禁商品";

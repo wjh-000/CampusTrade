@@ -6,24 +6,25 @@ import java.util.List;
 public interface ChatMapper {
     record Room(long id, long itemId, long buyerId, long sellerId) {}
     record Summary(long id, long itemId, String title, String cover, String peer,
-                   String preview, Long sentAt, long unread) {}
+                   String preview, Long sentAt, long unread, long contextOrder) {}
     record Message(long id, long senderId, String body, long createdAt, boolean seen) {}
 
-    @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE item_id=#{item} AND buyer_id=#{buyer}")
-    Room find(long item, long buyer);
+    @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE item_id=#{item} AND buyer_id=#{buyer} AND context_order=#{context}")
+    Room find(long item, long buyer, long context);
 
-    @Insert("INSERT INTO chat_room(item_id,buyer_id,seller_id) VALUES(#{item},#{buyer},#{seller})")
-    void open(long item, long buyer, long seller);
+    @Insert("INSERT INTO chat_room(item_id,buyer_id,seller_id,context_order) VALUES(#{item},#{buyer},#{seller},#{context})")
+    void open(long item, long buyer, long seller, long context);
 
     @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE id=#{id} FOR UPDATE")
     Room lock(long id);
 
     String MINE = "(r.buyer_id=#{user} OR r.seller_id=#{user})";
     String SUMMARY = """
-        SELECT r.id,r.item_id,i.title,i.cover,a.nickname AS peer,m.body AS preview,m.created_at AS sent_at,
+        SELECT r.id,r.item_id,COALESCE(o.title,i.title) AS title,COALESCE(o.cover,i.cover) AS cover,a.nickname AS peer,m.body AS preview,m.created_at AS sent_at,
                (SELECT COUNT(*) FROM chat_message c WHERE c.recipient_id=#{user} AND c.seen=FALSE
-                 AND c.room_id=r.id) AS unread
+                 AND c.room_id=r.id) AS unread,r.context_order
         FROM chat_room r JOIN item i ON i.id=r.item_id
+        LEFT JOIN trade_order o ON o.id=r.context_order
         JOIN account a ON a.id=CASE WHEN r.buyer_id=#{user} THEN r.seller_id ELSE r.buyer_id END
         LEFT JOIN chat_message m ON m.id=r.last_id
         WHERE """ + " " + MINE;

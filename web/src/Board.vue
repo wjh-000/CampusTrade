@@ -12,6 +12,8 @@ import {
   type Notice,
   type Page,
 } from './api'
+import Timeline from './Timeline.vue'
+import Bargains from './Bargains.vue'
 import Market from './Market.vue'
 import Pager from './Pager.vue'
 import Cover from './Cover.vue'
@@ -24,12 +26,19 @@ import Reports from './Reports.vue'
 import SupportQueue from './SupportQueue.vue'
 
 const { view, refresh } = defineProps<{ view: string; refresh: number }>()
-const emit = defineEmits<{ changed: []; chat: [number]; wallet: [] }>()
+const emit = defineEmits<{ changed: []; chat: [number]; wallet: []; item: [number] }>()
 const admin = view === 'admin'
 const tabs = admin
-  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板', '校园认证']
-  : ['我买到的', '我卖出的']
+  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板', '校园认证', '面交超时']
+  : ['我买到的', '我卖出的', '我的议价']
 const tab = ref(0)
+const detailId = ref<number>()
+const late = ref<{ id: number; title: string; deadline: number; verified: boolean }[]>([])
+function open(n: Notice) {
+  if (!n.seen) read(n.id)
+  if (n.orderId) detailId.value = n.orderId
+  else if (n.itemId) emit('item', n.itemId)
+}
 const orders = ref<Order[]>([])
 const accounts = ref<Account[]>([])
 const notices = ref<Notice[]>([])
@@ -39,7 +48,8 @@ const pending = ref<{ path: string; label: string; method: string }>()
 const loading = ref(false)
 let revision = 0
 async function load(n = 1) {
-  if (admin && ![0, 2].includes(tab.value)) {
+  if (admin && tab.value === 7) late.value = await api<typeof late.value>('/admin/overdue')
+  if ((admin && ![0, 2].includes(tab.value)) || (!admin && tab.value === 2)) {
     revision++
     return
   }
@@ -115,7 +125,33 @@ onMounted(() => load())
   <div v-else class="section row between">
     <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>
   </div>
-  <Market v-if="admin && tab === 1" :key="refresh" mode="admin" />
+  <Timeline v-if="detailId" :id="detailId" @close="detailId = undefined" @changed="refreshOrders" />
+  <Bargains
+    v-if="!admin && tab === 2"
+    :key="refresh"
+    @ordered="
+      () => {
+        tab = 0
+        refreshOrders()
+      }
+    "
+  />
+  <div class="list" v-else-if="admin && tab === 7">
+    <p class="muted">仅提醒，不自动退款。核实实际交接后再处理。按到期时间展示前 100 单。</p>
+    <div class="empty" v-if="!late.length">暂无超时面交</div>
+    <div class="record" v-for="row in late" :key="row.id">
+      <strong class="grow">#{{ row.id }} · {{ row.title }}</strong>
+      <small>{{ date(row.deadline) }} · {{ row.verified ? '已核验' : '未核验' }}</small>
+      <button class="link" @click="detailId = row.id">查看进度</button>
+      <button
+        class="soft"
+        @click="ask('/admin/orders/' + row.id + '/cancel', '经核实后取消订单并退回模拟款')"
+      >
+        取消异常单
+      </button>
+    </div>
+  </div>
+  <Market v-else-if="admin && tab === 1" :key="refresh" mode="admin" />
   <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
   <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
   <Insights v-else-if="admin && tab === 5" :key="refresh" />
@@ -128,7 +164,10 @@ onMounted(() => load())
       <div class="record" v-for="n in notices" :key="n.id">
         <Bell :class="{ current: !n.seen }" />
         <div class="grow">
-          <h3>{{ n.body }}</h3>
+          <button class="notice-target" v-if="n.orderId || n.itemId" @click="open(n)">
+            {{ n.body }} <span class="current">{{ n.orderId ? '查看订单' : '查看商品' }} ↗</span>
+          </button>
+          <h3 v-else>{{ n.body }}</h3>
           <small>{{ date(n.createdAt) }}</small>
         </div>
         <button v-if="!n.seen" class="link" @click="read(n.id)">标为已读</button
@@ -183,6 +222,9 @@ onMounted(() => load())
           >
         </div>
         <span class="status">{{ states[o.status] }}</span>
+        <button class="link" @click="detailId = o.id">
+          {{ o.status === 'ACCEPTED' && !admin ? '面交与取货码' : '订单时间线' }}
+        </button>
         <div class="row order-actions" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
           <button v-if="!admin" class="link" @click="contact(o.id)">联系对方</button>
           <button
@@ -242,6 +284,18 @@ onMounted(() => load())
 </template>
 
 <style scoped>
+.notice-target {
+  display: block;
+  text-align: left;
+  line-height: 1.65;
+  padding: 0;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tabs {
+  flex-wrap: wrap;
+}
 @media (max-width: 640px) {
   .admin-tabs {
     display: grid;

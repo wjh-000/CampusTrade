@@ -28,7 +28,9 @@ public interface DiscoveryMapper {
             SELECT p.category,SUM(s.points) AS score FROM (
                 SELECT item_id,1 AS points FROM item_visit WHERE user_id=#{user} AND visited_at>=#{since}
                 UNION ALL SELECT item_id,3 FROM favorite WHERE user_id=#{user}
-                UNION ALL SELECT item_id,5 FROM trade_order WHERE buyer_id=#{user} AND status='COMPLETED'
+                UNION ALL SELECT COALESCE(l.item_id,o.item_id),5 FROM trade_order o
+                LEFT JOIN bundle_purchase b ON b.order_id=o.id LEFT JOIN bundle_line l ON l.bundle_id=b.bundle_id
+                WHERE o.buyer_id=#{user} AND o.status='COMPLETED'
             ) s JOIN item p ON p.id=s.item_id GROUP BY p.category
         ) affinity ON affinity.category=i.category
         LEFT JOIN item_visit v ON v.item_id=i.id AND v.user_id=#{user}

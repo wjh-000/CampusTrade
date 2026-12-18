@@ -21,8 +21,11 @@ public class MeetingService {
     private final TradeOrderMapper orders;
     private final MeetingMapper meetings;
     private final NoticeMapper notices;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
-    public MeetingService(TradeOrderMapper orders, MeetingMapper meetings, NoticeMapper notices) {
+    public MeetingService(TradeOrderMapper orders, MeetingMapper meetings, NoticeMapper notices,
+                          org.springframework.jdbc.core.JdbcTemplate db) {
+        this.db = db;
         this.orders = orders;
         this.meetings = meetings;
         this.notices = notices;
@@ -79,6 +82,8 @@ public class MeetingService {
         meeting.confirmed = true;
         meeting.version++;
         meetings.updateById(meeting);
+        long minimum = meeting.meetAt + Duration.ofDays(1).toMillis();
+        db.update("UPDATE handover SET deadline=?,reminded=FALSE WHERE order_id=? AND deadline<?",minimum,id,minimum);
         notifyPeer(order, user, meeting, "已确认面交");
         return meeting;
     }

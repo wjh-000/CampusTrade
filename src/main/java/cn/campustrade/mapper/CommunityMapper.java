@@ -6,12 +6,13 @@ import java.math.BigDecimal;
 import java.util.List;
 
 public interface CommunityMapper {
-    record Seller(long id, String nickname, boolean verified, boolean following) {}
+    record Seller(long id, String nickname, boolean verified, boolean following, long followers) {}
     record Want(long id, long buyerId, String nickname, String keyword, String category,
                 BigDecimal budget, boolean active, long createdAt) {}
 
     String PROFILE = """
-        SELECT a.id,a.nickname,(e.user_id IS NOT NULL) AS verified,(f.seller_id IS NOT NULL) AS following
+        SELECT a.id,a.nickname,(e.user_id IS NOT NULL) AS verified,(f.seller_id IS NOT NULL) AS following,
+               (SELECT COUNT(*) FROM seller_follow x WHERE x.seller_id=a.id) AS followers
         FROM account a LEFT JOIN enrollment e ON a.id=e.user_id AND e.state='VERIFIED'
         LEFT JOIN seller_follow f ON a.id=f.seller_id AND f.follower_id=#{user}
         """;
@@ -35,11 +36,11 @@ public interface CommunityMapper {
     void unfollow(long user, long seller);
 
     @Insert("""
-        INSERT INTO notice(user_id,body,seen,created_at)
-        SELECT f.follower_id,#{body},FALSE,#{now} FROM seller_follow f
+        INSERT INTO notice(user_id,item_id,body,seen,created_at)
+        SELECT f.follower_id,#{item},#{body},FALSE,#{now} FROM seller_follow f
         JOIN account a ON a.id=f.follower_id AND a.enabled=TRUE WHERE f.seller_id=#{seller}
         """)
-    void notifyFollowers(long seller, String body, long now);
+    void notifyFollowers(long seller, long item, String body, long now);
 
     @Insert("""
         INSERT INTO wanted(buyer_id,keyword,category,budget,created_at)
@@ -69,11 +70,12 @@ public interface CommunityMapper {
 
     // 同一人若有几条相似求购，一次上新仅发一条匹配通知。LOCATE 将 %、_ 当普通字符。
     @Insert("""
-        INSERT INTO notice(user_id,body,seen,created_at)
-        SELECT DISTINCT w.buyer_id,#{body},FALSE,#{now} FROM wanted w
+        INSERT INTO notice(user_id,item_id,body,seen,created_at)
+        SELECT DISTINCT w.buyer_id,#{item.id},#{body},FALSE,#{now} FROM wanted w
         JOIN account a ON a.id=w.buyer_id AND a.enabled=TRUE
         WHERE w.active=TRUE AND w.category=#{item.category} AND w.budget>=#{item.price}
+          AND (#{previous} IS NULL OR w.budget<#{previous})
           AND w.buyer_id<>#{item.sellerId} AND LOCATE(LOWER(w.keyword),LOWER(#{item.title}))>0
         """)
-    void notifyWanted(Item item, String body, long now);
+    void notifyWanted(Item item, BigDecimal previous, String body, long now);
 }

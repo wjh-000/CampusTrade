@@ -57,6 +57,7 @@ export interface OrderInfo {
   reviewed: boolean
 }
 export interface Seller {
+  followers: number
   id: number
   nickname: string
   verified: boolean
@@ -102,6 +103,8 @@ export interface Ticket {
   updatedAt: number
 }
 export interface Notice {
+  itemId?: number
+  orderId?: number
   id: number
   body: string
   seen: boolean
@@ -211,3 +214,23 @@ export const date = (time: number) =>
     hour: '2-digit',
     minute: '2-digit',
   })
+
+// 字典只用于提示。校区展示和学校认证分别保存，不能通过修改个人资料获取认证。
+export const schools = [
+  '星河大学',
+  '海棠大学',
+  '江城理工大学',
+  '清华大学',
+  '北京大学',
+  '复旦大学',
+  '上海交通大学',
+  '浙江大学',
+  '武汉大学',
+  '华中科技大学',
+  '中山大学',
+  '南京大学',
+  '四川大学',
+  '西安交通大学',
+  '哈尔滨工业大学',
+]
+export const campuses = ['主校区', '东校区', '西校区', '南校区', '北校区', '大学城校区', ...schools]

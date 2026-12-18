@@ -28,7 +28,7 @@ public class ChatController {
         return Api.ok(service.open(user.id, itemId));
     }
 
-    @Operation(summary = "从进行中的订单联系对方，复用商品会话")
+    @Operation(summary = "进行中的单品订单复用商品会话，清仓包按订单独立建会话")
     @PostMapping("/orders/{id}")
     public Api<Summary> fromOrder(@AuthenticationPrincipal Account user, @PathVariable long id) {
         return Api.ok(service.fromOrder(user.id, id));

@@ -1,0 +1,3172 @@
+diff --git a/scripts/exchange-smoke.py b/scripts/exchange-smoke.py
+new file mode 100644
+index 0000000..946fc60
+--- /dev/null
++++ b/scripts/exchange-smoke.py
+@@ -0,0 +1,40 @@
++"""仅用于独立测试库。真实 HTTP 验证报价、并发核验、库存与提醒。"""
++import uuid
++from smoke import call, race, signup, prefix
++
++seller, buyer, next_buyer = [signup(i) for i in range(3)]
++form = dict(title=prefix+"台灯", description="测试商品", category="LIFE",
++            quality="GOOD", location="东门", price=35, stock=1, cover="3")
++call("/community/wants", buyer, dict(keyword=prefix, category="LIFE", budget=30))
++item = call("/items", seller, form)
++key = str(item["id"])
++call("/items/"+key, seller, dict(form, price=30, version=0), "PUT")
++assert call("/notices", buyer)["rows"][0]["itemId"] == item["id"]
++assert call("/showcase?seller="+str(item["sellerId"]), buyer)["total"] == 1
++bid = call("/bids", buyer, dict(itemId=item["id"], amount=20))
++path = "/bids/"+str(bid["id"])
++call(path, seller, dict(action="COUNTER", amount=25, revision=0), "PATCH")
++call(path, buyer, dict(action="ACCEPT", revision=1), "PATCH")
++data = dict(requestId=uuid.uuid4().hex, itemId=item["id"], quantity=1, expectedPrice=30, bidId=bid["id"])
++order = call("/orders", buyer, data)
++assert order["total"] == 25 and call("/orders", buyer, data)["id"] == order["id"]
++assert call("/bids", seller)["rows"][0]["state"] == "USED"
++assert call("/waiting/"+key+"?join=true", next_buyer, method="PUT") == 1
++call("/orders/"+str(order["id"])+"/CANCEL", buyer, method="POST")
++assert call("/notices", next_buyer)["rows"][0]["itemId"] == item["id"]
++assert call("/waiting/"+key, next_buyer) == 0
++print("PASS linked wanted alert, seller, bid checkout, stock release and waiting list")
++
++order = call("/orders", next_buyer, dict(requestId=uuid.uuid4().hex, itemId=item["id"], quantity=1, expectedPrice=30))
++path = "/orders/"+str(order["id"])
++call(path+"/ACCEPT", seller, method="POST")
++call(path+"/extension", seller, dict(action="REQUEST", revision=0), "PATCH")
++call(path+"/extension", next_buyer, dict(action="APPROVE", revision=1), "PATCH")
++call(path, buyer, expect=(403,))
++code = call(path+"/pickup", next_buyer, method="POST")
++call(path+"/COMPLETE", next_buyer, method="POST", expect=(409,))
++results = race([seller]*2, lambda actor: call(path+"/pickup", actor, dict(digits=code["digits"]), "PUT", (200,409)))
++assert results.count(True) == 1 and results.count(None) == 1
++call(path+"/COMPLETE", next_buyer, method="POST")
++assert len(call(path, next_buyer)["events"]) == 6
++print("PASS extension, QR digits, concurrent single use and order timeline")
+diff --git a/scripts/phase-six.cjs b/scripts/phase-six.cjs
+new file mode 100644
+index 0000000..fdc7c8e
+--- /dev/null
++++ b/scripts/phase-six.cjs
+@@ -0,0 +1,127 @@
++// 仅在全新本地演示库运行。会模拟议价、候补与取货码交接。
++const { chromium } = require('playwright-core')
++const assert = require('node:assert/strict')
++const path = require('node:path')
++const port = Number(process.argv[2])
++assert(Number.isInteger(port) && port > 0 && port < 65536, '请指定隔离演示库端口')
++const base = 'http://127.0.0.1:' + port
++const button = (p, name) => p.getByRole('button', { name, exact: true })
++const waitText = (p, text) => p.getByText(text).first().waitFor()
++const errors = []
++
++async function login(browser, role, width) {
++  const p = await browser.newPage({ viewport: { width, height: 900 } })
++  p.setDefaultTimeout(12000)
++  p.on('pageerror', (e) => errors.push(e.message))
++  p.on('response', (r) => {
++    if (r.status() >= 400) errors.push(r.status() + ' ' + new URL(r.url()).pathname)
++  })
++  await p.goto(base)
++  await p.locator('.account').click()
++  await button(p, role).click()
++  await p.locator('nav .account i').waitFor()
++  return p
++}
++
++async function checkWidth(p) {
++  assert(
++    await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
++    '页面横向溢出',
++  )
++}
++
++async function main() {
++  const browser = await chromium.launch({
++    channel: process.env.CT_BROWSER || 'msedge',
++    headless: true,
++  })
++  try {
++    const b = await login(browser, '买家', 390)
++    const s = await login(browser, '卖家', 1150)
++    const a = await login(browser, '管理员', 390)
++    const click = async (p, label) => button(p, label).click()
++
++    await b.locator('.product').filter({ hasText: '蓝牙降噪耳机' }).click()
++    await click(b, '卖家主页')
++    const profile = b.getByRole('dialog', { name: '卖家主页' })
++    await waitText(profile, '在售商品')
++    await checkWidth(b)
++    await click(profile, '关闭')
++    await click(b, '我要议价')
++    await b.getByLabel('我的报价').fill('200')
++    await click(b, '发送报价')
++    await waitText(b, '报价已发送')
++    await click(b, '关闭')
++    await click(s, '订单')
++    await click(s, '我的议价')
++    await click(s, '还价')
++    await s.getByLabel('还价金额').fill('220')
++    await click(s, '提交还价')
++    await waitText(s, '待买家答复')
++    await click(b, '订单')
++    await click(b, '我的议价')
++    await click(b, '接受报价')
++    await click(b, '协议价下单 · ¥220')
++    await waitText(b, '待接单')
++    await checkWidth(b)
++    console.log('PASS profile, counteroffer and agreed checkout')
++    await click(a, '售罄候补')
++    await a.locator('.record').filter({ hasText: '蓝牙降噪耳机' }).click()
++    await click(a, '加入候补')
++    await waitText(a, '候补第 1 位')
++    await click(a, '退出候补')
++    await waitText(a, '已退出候补')
++    await click(a, '关闭')
++    await click(a, '管理')
++    await click(a, '面交超时')
++    await waitText(a, '暂无超时面交')
++    await checkWidth(a)
++    await click(s, '我卖出的')
++    await click(s, '接单')
++    await click(s, '确认')
++    await waitText(s, '待面交')
++    await b.getByRole('button', { name: /^消息/ }).click()
++    await b.locator('.notice-target').filter({ hasText: '已接单' }).click()
++    await click(b, '申请延期一天')
++    await waitText(b, '延期申请等待对方确认')
++    await click(s, '面交与取货码')
++    await click(s, '同意延期')
++    await waitText(s, '面交延期一天已确认')
++    await click(b, '刷新进度')
++    await waitText(b, '面交延期一天已确认')
++    console.log('PASS waiting list, overdue queue, notice link and extension')
++    await click(b, '生成取货码')
++    const qr = b.getByAltText('面交取货二维码')
++    await qr.waitFor()
++    const buffer = await qr.screenshot()
++    await s
++      .locator('input[type=file]')
++      .setInputFiles({ name: 'code.png', mimeType: 'image/png', buffer })
++    await waitText(s, '已识别')
++    assert.equal(
++      await s.getByLabel('八位取货码').inputValue(),
++      await b.locator('.code strong').innerText(),
++    )
++    await click(s, '核验取货码')
++    await waitText(s, '卖家已核验')
++    await click(b, '刷新进度')
++    await waitText(b, '卖家已核验')
++    await checkWidth(b)
++    await click(b, '关闭')
++    await click(b, '订单')
++    await click(b, '确认收货')
++    await click(b, '确认')
++    await waitText(b, '已完成')
++    await click(b, '订单时间线')
++    await waitText(b, '买家已确认收货')
++    await checkWidth(b)
++    assert.deepEqual(errors, [])
++    console.log('PASS real QR image decode, seller verification, buyer completion and timeline')
++  } finally {
++    await browser.close()
++  }
++}
++main().catch((e) => {
++  console.error(e, errors)
++  process.exitCode = 1
++})
+diff --git a/scripts/verify-compose.py b/scripts/verify-compose.py
+index 20e5911..b37983e 100644
+--- a/scripts/verify-compose.py
++++ b/scripts/verify-compose.py
+@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory() as directory:
+                        cwd=ROOT/"scripts", env=env, check=True)
+         subprocess.run([sys.executable, "community-smoke.py", env["APP_PORT"]],
+                        cwd=ROOT/"scripts", env=env, check=True)
++        subprocess.run([sys.executable, "exchange-smoke.py", env["APP_PORT"]],
++                       cwd=ROOT/"scripts", env=env, check=True)
+         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
+             assert response.status == 200
+         assert redis("ping") == "PONG"
+diff --git a/src/main/java/cn/campustrade/admin/AdminController.java b/src/main/java/cn/campustrade/admin/AdminController.java
+index cf350c4..a8ff279 100644
+--- a/src/main/java/cn/campustrade/admin/AdminController.java
++++ b/src/main/java/cn/campustrade/admin/AdminController.java
+@@ -38,11 +38,13 @@ public class AdminController {
+                 limit -> users.selectList(new QueryWrapper<Account>().orderByDesc("id").last(limit))));
+     }
+ 
++    @org.springframework.transaction.annotation.Transactional
+     @PatchMapping("/users/{id}")
+     public Api<Void> enable(@PathVariable long id, @RequestParam boolean enabled) {
+         int count = users.update(null, new UpdateWrapper<Account>().eq("id", id).ne("role_name", "ADMIN")
+                 .set("enabled", enabled).setSql("token_version=token_version+1"));
+         if (count != 1) throw Problem.bad("用户不存在或属于管理账号");
++        catalog.sellerChanged(id);
+         return Api.ok(null);
+     }
+ 
+diff --git a/src/main/java/cn/campustrade/assistant/HelpIndex.java b/src/main/java/cn/campustrade/assistant/HelpIndex.java
+index 0624a67..0ab35a4 100644
+--- a/src/main/java/cn/campustrade/assistant/HelpIndex.java
++++ b/src/main/java/cn/campustrade/assistant/HelpIndex.java
+@@ -12,7 +12,7 @@ public final class HelpIndex {
+     HelpIndex() {
+         add("校园认证","个人信息里打开校园认证，填学校全称。管理员线下核验后通过申请，市集就能筛选同校商品。不要上传证件。",
+                 "校园认证","学校认证","学生认证","学籍核验","怎么查看同校商品","同校筛选");
+-        add("求购","市集进求购广场，发布关键词、分类和最高预算。点匹配商品看现货，匹配的新品也会发通知。",
++        add("求购","市集进求购广场，发布关键词、分类和最高预算。点匹配商品看现货，新品匹配、降到预算内和重新上架时可收到通知。",
+                 "求购","发布求购","如何匹配商品","求购预算","我想收东西");
+         add("关注","在别人的商品详情点关注卖家。关注动态里可以查看在售商品，也可以取消关注。",
+                 "关注卖家","上新提醒","取消关注","关注动态");
+@@ -22,7 +22,7 @@ public final class HelpIndex {
+                 "如何退款","怎么申请售后","发生纠纷","申请仲裁","退货","售后","退款");
+         add("支付","卖家接单后可在订单里选择模拟支付，也可以线下面交。模拟钱包只用于演示，不支持真实转账。",
+                 "怎么支付","如何付款","模拟钱包","充值","余额不足","提现","真实支付");
+-        add("取消订单","待接单或待面交时在订单列表点取消订单，再确认。库存自动归还，模拟款按原支付金额退回。",
++        add("取消订单","核验取货码前可在待接单或待面交的订单上取消，库存归还、模拟款原路退回。已核验请联系管理员。",
+                 "取消订单","不想买了","怎么取消预订","订单超时","订单取消");
+         add("交易","在商品详情确认下单，等待卖家接单，在订单里预约面交。验货完成后由买家确认收货。",
+                 "怎么下单","确认收货","怎么购买","预约面交","卖家接单","怎么交易");
+@@ -30,6 +30,14 @@ public final class HelpIndex {
+                 "怎么领取优惠券","领券","秒杀","活动优惠","优惠券");
+         add("发布","点发布闲置，填名称、分类、成色、价格和面交地点。发布助手可帮你起草描述，检查后再发布。",
+                 "发布闲置","发布商品","商品估价","怎么定价","上传图片","怎么卖东西");
++        add("取货码","待面交时打开面交与取货码，买家生成，卖家选图或输入八位数字核验，再由买家确认收货。仅当面出示，五分钟有效。",
++                "怎么生成取货码","面交取货码","二维码核验","扫码取货","如何核验");
++        add("延期","订单中打开面交与取货码，申请延期一天。对方同意后生效。超时会收到交易提醒，不会自动退款。",
++                "面交超时","怎么延期","申请延期","面交延期");
++        add("议价","在单件商品点我要议价，去订单的我的议价答复。协议一天内有效，限一件，不叠加优惠。",
++                "议价","还价","砍价","接受报价","协议价下单");
++        add("候补","从市集的售罄候补点开商品加入。按加入顺序发到货提醒，收到后请自行下单。",
++                "候补","到货提醒","补货通知","售罄");
+         add("安全","商品详情里可以举报商品。面交请选择校内公共区域，先验货，切勿向陌生人发送验证码。",
+                 "举报商品","被骗了","安全交易","骗子","诈骗");
+         Map<String,Integer> counts = new HashMap<>();
+diff --git a/src/main/java/cn/campustrade/catalog/CatalogService.java b/src/main/java/cn/campustrade/catalog/CatalogService.java
+index e2abb0c..c42b370 100644
+--- a/src/main/java/cn/campustrade/catalog/CatalogService.java
++++ b/src/main/java/cn/campustrade/catalog/CatalogService.java
+@@ -30,6 +30,7 @@ public class CatalogService {
+                        @NotNull @Min(0) @Max(9999) Integer stock, Integer version,
+                        @Size(max=5) List<@NotNull @Pattern(regexp=IMAGE_ID) String> gallery) {}
+ 
++    private final WaitList waiting;
+     private final ItemMapper items;
+     private final PhotoMapper photos;
+     private final MarketCache cache;
+@@ -37,7 +38,8 @@ public class CatalogService {
+     private final CommunityMapper community;
+ 
+     public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites,
+-                          CommunityMapper community) {
++                          CommunityMapper community, WaitList waiting) {
++        this.waiting = waiting;
+         this.community = community;
+         this.favorites = favorites;
+         this.items = items;
+@@ -50,7 +52,8 @@ public class CatalogService {
+         validateSearch(q, min, max);
+         var where = new QueryWrapper<Item>();
+         if (owner != null) where.eq("seller_id", owner);
+-        else if (!admin) where.eq("status", "ACTIVE").gt("stock", 0);
++        else if (!admin) where.eq("status", "ACTIVE").gt("stock", 0)
++                .inSql("seller_id","SELECT id FROM account WHERE enabled=TRUE");
+         if (!q.isBlank()) {
+             String term = q.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_");
+             where.apply("LOWER(title) LIKE LOWER({0}) ESCAPE '!'", "%" + term + "%");
+@@ -114,6 +117,7 @@ public class CatalogService {
+         item.location = form.location.strip();
+         BigDecimal previous = item.price;
+         item.price = form.price;
++        int added = id == null ? 0 : form.stock - item.stock;
+         item.stock = form.stock;
+         item.cover = form.cover;
+         item.updatedAt = now;
+@@ -121,9 +125,13 @@ public class CatalogService {
+             items.insert(item);
+             // 仅首次发布触发。通知写入和商品入库共用一个事务。
+             String preview = item.title + " · ¥" + item.price.toPlainString() + "（#" + item.id + "）";
+-            community.notifyFollowers(owner,"关注上新 · " + preview + "，去关注动态查看",now);
+-            community.notifyWanted(item,"求购匹配 · " + preview + "，去求购广场查看",now);
+-        } else items.updateById(item);
++            community.notifyFollowers(owner,item.id,"关注上新 · " + preview + "，去关注动态查看",now);
++            community.notifyWanted(item,null,"求购匹配 · " + preview + "，去求购广场查看",now);
++        } else {
++            items.updateById(item);
++            // 改回原价也不能复活旧协议。
++            if (previous.compareTo(item.price) != 0) items.retireBids(id,now);
++        }
+         if (id != null) items.clearImages(id);
+         for (int index = 0; index < item.gallery.size(); index++) {
+             items.addImage(item.id, index + 1, item.gallery.get(index));
+@@ -131,9 +139,11 @@ public class CatalogService {
+         if (previous != null && form.price.compareTo(previous) < 0
+                 && "ACTIVE".equals(item.status) && item.stock > 0) {
+             // 价格与提醒一起提交，同价编辑、下架或无库存时都不打扰收藏者。
++            community.notifyWanted(item,previous,"求购匹配 · " + item.title + " 已降至 ¥" + item.price,now);
+             favorites.notifyDrop(item.id, "收藏降价 · " + item.title + "（#" + item.id + "）从 ¥"
+                     + previous.toPlainString() + " 降至 ¥" + form.price.toPlainString() + "，去收藏夹查看", now);
+         }
++        if (added > 0) waiting.release(item.id,added);
+         cache.evictOnCommit(item.id);
+         return item;
+     }
+@@ -141,14 +151,24 @@ public class CatalogService {
+     @Transactional
+     public Item status(long actor, long id, boolean admin, boolean active) {
+         Item item = owned(actor, id, admin);
++        boolean relisted = active && !"ACTIVE".equals(item.status) && item.stock > 0;
+         item.status = active ? "ACTIVE" : admin ? "BLOCKED" : "OFFLINE";
+         item.updatedAt = System.currentTimeMillis();
+         item.version++;
+         items.updateById(item);
++        if (!active) items.retireBids(id,item.updatedAt);
++        if (relisted && items.available(item.sellerId)) {
++            community.notifyWanted(item,null,"求购匹配 · " + item.title + " 重新上架，¥" + item.price,item.updatedAt);
++            waiting.release(item.id,item.stock);
++        }
+         cache.evictOnCommit(id);
+         return item;
+     }
+ 
++    public void sellerChanged(long seller) {
++        items.bySeller(seller).forEach(cache::evictOnCommit);
++    }
++
+     private void validateImages(long owner, String cover, List<String> gallery) {
+         var all = new HashSet<>(gallery);
+         if (!all.add(cover) || all.size() != gallery.size() + 1) throw Problem.bad("商品图片不能重复");
+diff --git a/src/main/java/cn/campustrade/catalog/MarketCache.java b/src/main/java/cn/campustrade/catalog/MarketCache.java
+index 2cc83ca..6d091eb 100644
+--- a/src/main/java/cn/campustrade/catalog/MarketCache.java
++++ b/src/main/java/cn/campustrade/catalog/MarketCache.java
+@@ -40,17 +40,24 @@ public class MarketCache {
+     private String key(long id) { return "ct:v1:item:" + id; }
+ 
+     public Item detail(long id) {
+-        return load(key(id), new TypeReference<>() {}, 300, () -> {
++        Item cached = load(key(id), new TypeReference<>() {}, 300, () -> {
+             var item = items.selectById(id);
+             if (item == null || !"ACTIVE".equals(item.status)) return null;
+             items.attachImages(List.of(item));
+             return item;
+         });
++        // 命中旧缓存也校验当前账号状态，覆盖提交和并发回填之间的时间窗口。
++        return cached != null && items.available(cached.sellerId) ? cached : null;
+     }
+ 
+     public List<Item> hot() {
+-        return load(HOT, new TypeReference<>() {}, 60, () -> items.selectList(new QueryWrapper<Item>()
+-                .eq("status", "ACTIVE").gt("stock", 0).orderByDesc("sales", "id").last("LIMIT 6")));
++        List<Item> cached = load(HOT, new TypeReference<>() {}, 60, () -> items.selectList(new QueryWrapper<Item>()
++                .eq("status", "ACTIVE").gt("stock", 0)
++                .inSql("seller_id","SELECT id FROM account WHERE enabled=TRUE")
++                .orderByDesc("sales", "id").last("LIMIT 6")));
++        if (cached.isEmpty()) return cached;
++        var active = items.activeSellers(cached.stream().map(i -> i.sellerId).distinct().toList());
++        return cached.stream().filter(i -> active.contains(i.sellerId)).toList();
+     }
+ 
+     private <T> T load(String key, TypeReference<T> type, int ttl, Supplier<T> database) {
+diff --git a/src/main/java/cn/campustrade/catalog/WaitList.java b/src/main/java/cn/campustrade/catalog/WaitList.java
+new file mode 100644
+index 0000000..52ff7f7
+--- /dev/null
++++ b/src/main/java/cn/campustrade/catalog/WaitList.java
+@@ -0,0 +1,66 @@
++package cn.campustrade.catalog;
++
++import cn.campustrade.mapper.ItemMapper;
++import cn.campustrade.common.*;
++import cn.campustrade.model.Item;
++import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++
++@Service
++public class WaitList {
++    private final JdbcTemplate db;
++    private final ItemMapper items;
++    private final TradeNotices notices;
++
++    public WaitList(JdbcTemplate db, ItemMapper items, TradeNotices notices) {
++        this.db = db;
++        this.items = items;
++        this.notices = notices;
++    }
++
++    public Api.Page<Item> browse(long user, Long seller, int page, int size) {
++        var filter = new QueryWrapper<Item>().eq("status","ACTIVE")
++                .inSql("seller_id","SELECT id FROM account WHERE enabled=TRUE");
++        if (seller == null) filter.eq("stock",0).ne("seller_id",user);
++        else filter.gt("stock",0).eq("seller_id",seller);
++        return Api.page(page,size,() -> items.selectCount(filter),
++                limit -> items.selectList(filter.orderByDesc("id").last(limit)));
++    }
++
++    public long position(long user, long item) {
++        return db.queryForObject("""
++                SELECT COUNT(*) FROM wait_entry WHERE item_id=? AND id<=
++                (SELECT id FROM wait_entry WHERE item_id=? AND user_id=?)
++                """, Long.class, item, item, user);
++    }
++
++    @Transactional
++    public long join(long user, long item, boolean join) {
++        var row = items.lock(item);
++        if (row == null) throw Problem.missing();
++        if (!join) db.update("DELETE FROM wait_entry WHERE item_id=? AND user_id=?",item,user);
++        else {
++            if (row.sellerId == user || !"ACTIVE".equals(row.status) || row.stock != 0 || !items.available(row.sellerId))
++                throw Problem.conflict("仅能候补其他卖家已售罄的在架商品");
++            if (position(user,item) == 0)
++                db.update("INSERT INTO wait_entry(item_id,user_id) VALUES(?,?)",item,user);
++        }
++        return position(user,item);
++    }
++
++    /** 调用方已锁定商品。每恢复一件只提醒一人，通知和出队随库存事务一同提交。 */
++    public void release(long item, int quantity) {
++        var row = items.lock(item);
++        if (!"ACTIVE".equals(row.status) || !items.available(row.sellerId)) return;
++        var users = db.queryForList("""
++                SELECT w.user_id FROM wait_entry w JOIN account a ON a.id=w.user_id
++                WHERE w.item_id=? AND a.enabled=TRUE ORDER BY w.id LIMIT ? FOR UPDATE
++                """, Long.class,item,quantity);
++        for (long user : users) {
++            db.update("DELETE FROM wait_entry WHERE item_id=? AND user_id=?",item,user);
++            notices.item(user,item,"候补到货 · " + row.title + " 恢复库存，点击查看。提醒不锁库存");
++        }
++    }
++}
+diff --git a/src/main/java/cn/campustrade/chat/ChatController.java b/src/main/java/cn/campustrade/chat/ChatController.java
+index ad4e600..6a23126 100644
+--- a/src/main/java/cn/campustrade/chat/ChatController.java
++++ b/src/main/java/cn/campustrade/chat/ChatController.java
+@@ -28,7 +28,7 @@ public class ChatController {
+         return Api.ok(service.open(user.id, itemId));
+     }
+ 
+-    @Operation(summary = "从进行中的订单联系对方，复用商品会话")
++    @Operation(summary = "进行中的单品订单复用商品会话，清仓包按订单独立建会话")
+     @PostMapping("/orders/{id}")
+     public Api<Summary> fromOrder(@AuthenticationPrincipal Account user, @PathVariable long id) {
+         return Api.ok(service.fromOrder(user.id, id));
+diff --git a/src/main/java/cn/campustrade/chat/ChatService.java b/src/main/java/cn/campustrade/chat/ChatService.java
+index 26c602f..770fbdd 100644
+--- a/src/main/java/cn/campustrade/chat/ChatService.java
++++ b/src/main/java/cn/campustrade/chat/ChatService.java
+@@ -16,6 +16,7 @@ public class ChatService {
+     public record History(Summary room, List<Message> messages, boolean hasMore) {}
+     public record Changed(long buyer, long seller) {}
+ 
++    private final BundleMapper bundles;
+     private final ChatMapper chats;
+     private final ItemMapper items;
+     private final AccountMapper accounts;
+@@ -23,7 +24,8 @@ public class ChatService {
+     private final ApplicationEventPublisher events;
+ 
+     public ChatService(ChatMapper chats, ItemMapper items, AccountMapper accounts,
+-                       TradeOrderMapper orders, ApplicationEventPublisher events) {
++                       TradeOrderMapper orders, ApplicationEventPublisher events, BundleMapper bundles) {
++        this.bundles = bundles;
+         this.orders = orders;
+         this.chats = chats;
+         this.items = items;
+@@ -37,7 +39,7 @@ public class ChatService {
+         if (item == null || !"ACTIVE".equals(item.status)) throw Problem.missing();
+         if (item.sellerId == user) throw Problem.bad("不能给自己发私信");
+         if (!accounts.selectById(item.sellerId).enabled) throw Problem.conflict("卖家已停用");
+-        return getOrCreate(user, itemId, user, item.sellerId);
++        return getOrCreate(user, itemId, user, item.sellerId, 0);
+     }
+ 
+     @Transactional
+@@ -49,15 +51,15 @@ public class ChatService {
+         }
+         var item = items.lock(order.itemId);
+         if ("BLOCKED".equals(item.status)) throw Problem.conflict("商品已封禁");
+-        return getOrCreate(user, order.itemId, order.buyerId, order.sellerId);
++        return getOrCreate(user, order.itemId, order.buyerId, order.sellerId, bundles.purchased(id) == null ? 0 : id);
+     }
+ 
+     // 两个入口都先锁商品。卖家从订单发起时也使用原买家编号，避免把同一段对话拆成两份。
+-    private Summary getOrCreate(long user, long itemId, long buyer, long seller) {
+-        var room = chats.find(itemId, buyer);
++    private Summary getOrCreate(long user, long itemId, long buyer, long seller, long context) {
++        var room = chats.find(itemId, buyer, context);
+         if (room == null) {
+-            chats.open(itemId, buyer, seller);
+-            room = chats.find(itemId, buyer);
++            chats.open(itemId, buyer, seller, context);
++            room = chats.find(itemId, buyer, context);
+         }
+         return chats.summary(user, room.id());
+     }
+diff --git a/src/main/java/cn/campustrade/common/TradeNotices.java b/src/main/java/cn/campustrade/common/TradeNotices.java
+index 9f593de..fd5d63d 100644
+--- a/src/main/java/cn/campustrade/common/TradeNotices.java
++++ b/src/main/java/cn/campustrade/common/TradeNotices.java
+@@ -12,7 +12,16 @@ public class TradeNotices {
+     public TradeNotices(NoticeMapper notices) { this.notices = notices; }
+ 
+     public void send(long recipient, Long orderId, String text) {
++        write(recipient, orderId, null, text);
++    }
++
++    public void item(long recipient, long itemId, String text) {
++        write(recipient, null, itemId, text);
++    }
++
++    private void write(long recipient, Long orderId, Long itemId, String text) {
+         var note = new Notice();
++        note.itemId = itemId;
+         note.userId = recipient;
+         note.orderId = orderId;
+         note.body = orderId == null ? text : "订单 #" + orderId + " · " + text;
+diff --git a/src/main/java/cn/campustrade/config/TradeUpgrade.java b/src/main/java/cn/campustrade/config/TradeUpgrade.java
+new file mode 100644
+index 0000000..b81ef97
+--- /dev/null
++++ b/src/main/java/cn/campustrade/config/TradeUpgrade.java
+@@ -0,0 +1,56 @@
++package cn.campustrade.config;
++
++import org.springframework.beans.factory.SmartInitializingSingleton;
++import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.stereotype.Component;
++
++/** 兼容第四阶段的 H2 与 MySQL 数据文件。先补新唯一键，再移除旧键，允许中断后重启。 */
++@Component
++@DependsOnDatabaseInitialization
++public class TradeUpgrade implements SmartInitializingSingleton {
++    private final JdbcTemplate db;
++
++    public TradeUpgrade(JdbcTemplate db) { this.db = db; }
++
++    @Override
++    public void afterSingletonsInstantiated() {
++        if (missing("notice", "item_id")) db.execute("ALTER TABLE notice ADD COLUMN item_id BIGINT");
++        if (missing("chat_room", "context_order"))
++            db.execute("ALTER TABLE chat_room ADD COLUMN context_order BIGINT DEFAULT 0 NOT NULL");
++        boolean mysql = db.getDataSource() != null && Boolean.TRUE.equals(
++                db.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection ->
++                        connection.getMetaData().getDatabaseProductName().equals("MySQL")));
++        String query = """
++                SELECT c.constraint_name FROM information_schema.table_constraints c
++                JOIN information_schema.key_column_usage k ON k.constraint_name=c.constraint_name
++                    AND k.table_schema=c.table_schema AND k.table_name=c.table_name
++                WHERE LOWER(c.table_name)='chat_room' AND c.constraint_type='UNIQUE'
++                    AND c.table_schema=%s
++                GROUP BY c.constraint_name HAVING COUNT(*)=?
++                """.formatted(mysql ? "DATABASE()" : "CURRENT_SCHEMA()");
++        if (db.queryForList(query, String.class, 3).isEmpty())
++            db.execute("ALTER TABLE chat_room ADD CONSTRAINT uk_room_context UNIQUE(item_id,buyer_id,context_order)");
++        for (var name : db.queryForList(query, String.class, 2)) {
++            if (!name.matches("[a-zA-Z0-9_]+")) throw new IllegalStateException("请核对旧会话唯一键名称");
++            // H2 自动生成的名称可能包含大写，必须引用元数据返回的原始拼写。
++            String drop = mysql ? "INDEX `" + name + "`" : "CONSTRAINT \"" + name + "\"";
++            db.execute("ALTER TABLE chat_room DROP " + drop);
++        }
++        db.update("""
++                INSERT INTO handover(order_id,deadline)
++                SELECT o.id, GREATEST(o.updated_at+172800000,COALESCE(m.meet_at+86400000,0))
++                FROM trade_order o LEFT JOIN meeting m ON m.order_id=o.id AND m.confirmed=TRUE
++                LEFT JOIN handover h ON h.order_id=o.id WHERE o.status='ACCEPTED' AND h.order_id IS NULL
++                """);
++    }
++
++    private boolean missing(String table, String column) {
++        return db.query("SELECT * FROM " + table + " WHERE 1=0", rs -> {
++            var data = rs.getMetaData();
++            for (int i=1; i<=data.getColumnCount(); i++)
++                if (column.equalsIgnoreCase(data.getColumnName(i))) return false;
++            return true;
++        });
++    }
++}
+diff --git a/src/main/java/cn/campustrade/mapper/ChatMapper.java b/src/main/java/cn/campustrade/mapper/ChatMapper.java
+index db31e72..9f24d39 100644
+--- a/src/main/java/cn/campustrade/mapper/ChatMapper.java
++++ b/src/main/java/cn/campustrade/mapper/ChatMapper.java
+@@ -6,24 +6,25 @@ import java.util.List;
+ public interface ChatMapper {
+     record Room(long id, long itemId, long buyerId, long sellerId) {}
+     record Summary(long id, long itemId, String title, String cover, String peer,
+-                   String preview, Long sentAt, long unread) {}
++                   String preview, Long sentAt, long unread, long contextOrder) {}
+     record Message(long id, long senderId, String body, long createdAt, boolean seen) {}
+ 
+-    @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE item_id=#{item} AND buyer_id=#{buyer}")
+-    Room find(long item, long buyer);
++    @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE item_id=#{item} AND buyer_id=#{buyer} AND context_order=#{context}")
++    Room find(long item, long buyer, long context);
+ 
+-    @Insert("INSERT INTO chat_room(item_id,buyer_id,seller_id) VALUES(#{item},#{buyer},#{seller})")
+-    void open(long item, long buyer, long seller);
++    @Insert("INSERT INTO chat_room(item_id,buyer_id,seller_id,context_order) VALUES(#{item},#{buyer},#{seller},#{context})")
++    void open(long item, long buyer, long seller, long context);
+ 
+     @Select("SELECT id,item_id,buyer_id,seller_id FROM chat_room WHERE id=#{id} FOR UPDATE")
+     Room lock(long id);
+ 
+     String MINE = "(r.buyer_id=#{user} OR r.seller_id=#{user})";
+     String SUMMARY = """
+-        SELECT r.id,r.item_id,i.title,i.cover,a.nickname AS peer,m.body AS preview,m.created_at AS sent_at,
++        SELECT r.id,r.item_id,COALESCE(o.title,i.title) AS title,COALESCE(o.cover,i.cover) AS cover,a.nickname AS peer,m.body AS preview,m.created_at AS sent_at,
+                (SELECT COUNT(*) FROM chat_message c WHERE c.recipient_id=#{user} AND c.seen=FALSE
+-                 AND c.room_id=r.id) AS unread
++                 AND c.room_id=r.id) AS unread,r.context_order
+         FROM chat_room r JOIN item i ON i.id=r.item_id
++        LEFT JOIN trade_order o ON o.id=r.context_order
+         JOIN account a ON a.id=CASE WHEN r.buyer_id=#{user} THEN r.seller_id ELSE r.buyer_id END
+         LEFT JOIN chat_message m ON m.id=r.last_id
+         WHERE """ + " " + MINE;
+diff --git a/src/main/java/cn/campustrade/mapper/CommunityMapper.java b/src/main/java/cn/campustrade/mapper/CommunityMapper.java
+index 3884a5b..673d70f 100644
+--- a/src/main/java/cn/campustrade/mapper/CommunityMapper.java
++++ b/src/main/java/cn/campustrade/mapper/CommunityMapper.java
+@@ -6,12 +6,13 @@ import java.math.BigDecimal;
+ import java.util.List;
+ 
+ public interface CommunityMapper {
+-    record Seller(long id, String nickname, boolean verified, boolean following) {}
++    record Seller(long id, String nickname, boolean verified, boolean following, long followers) {}
+     record Want(long id, long buyerId, String nickname, String keyword, String category,
+                 BigDecimal budget, boolean active, long createdAt) {}
+ 
+     String PROFILE = """
+-        SELECT a.id,a.nickname,(e.user_id IS NOT NULL) AS verified,(f.seller_id IS NOT NULL) AS following
++        SELECT a.id,a.nickname,(e.user_id IS NOT NULL) AS verified,(f.seller_id IS NOT NULL) AS following,
++               (SELECT COUNT(*) FROM seller_follow x WHERE x.seller_id=a.id) AS followers
+         FROM account a LEFT JOIN enrollment e ON a.id=e.user_id AND e.state='VERIFIED'
+         LEFT JOIN seller_follow f ON a.id=f.seller_id AND f.follower_id=#{user}
+         """;
+@@ -35,11 +36,11 @@ public interface CommunityMapper {
+     void unfollow(long user, long seller);
+ 
+     @Insert("""
+-        INSERT INTO notice(user_id,body,seen,created_at)
+-        SELECT f.follower_id,#{body},FALSE,#{now} FROM seller_follow f
++        INSERT INTO notice(user_id,item_id,body,seen,created_at)
++        SELECT f.follower_id,#{item},#{body},FALSE,#{now} FROM seller_follow f
+         JOIN account a ON a.id=f.follower_id AND a.enabled=TRUE WHERE f.seller_id=#{seller}
+         """)
+-    void notifyFollowers(long seller, String body, long now);
++    void notifyFollowers(long seller, long item, String body, long now);
+ 
+     @Insert("""
+         INSERT INTO wanted(buyer_id,keyword,category,budget,created_at)
+@@ -69,11 +70,12 @@ public interface CommunityMapper {
+ 
+     // 同一人若有几条相似求购，一次上新仅发一条匹配通知。LOCATE 将 %、_ 当普通字符。
+     @Insert("""
+-        INSERT INTO notice(user_id,body,seen,created_at)
+-        SELECT DISTINCT w.buyer_id,#{body},FALSE,#{now} FROM wanted w
++        INSERT INTO notice(user_id,item_id,body,seen,created_at)
++        SELECT DISTINCT w.buyer_id,#{item.id},#{body},FALSE,#{now} FROM wanted w
+         JOIN account a ON a.id=w.buyer_id AND a.enabled=TRUE
+         WHERE w.active=TRUE AND w.category=#{item.category} AND w.budget>=#{item.price}
++          AND (#{previous} IS NULL OR w.budget<#{previous})
+           AND w.buyer_id<>#{item.sellerId} AND LOCATE(LOWER(w.keyword),LOWER(#{item.title}))>0
+         """)
+-    void notifyWanted(Item item, String body, long now);
++    void notifyWanted(Item item, BigDecimal previous, String body, long now);
+ }
+diff --git a/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java b/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java
+index 84bf275..37b80a8 100644
+--- a/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java
++++ b/src/main/java/cn/campustrade/mapper/DiscoveryMapper.java
+@@ -28,7 +28,9 @@ public interface DiscoveryMapper {
+             SELECT p.category,SUM(s.points) AS score FROM (
+                 SELECT item_id,1 AS points FROM item_visit WHERE user_id=#{user} AND visited_at>=#{since}
+                 UNION ALL SELECT item_id,3 FROM favorite WHERE user_id=#{user}
+-                UNION ALL SELECT item_id,5 FROM trade_order WHERE buyer_id=#{user} AND status='COMPLETED'
++                UNION ALL SELECT COALESCE(l.item_id,o.item_id),5 FROM trade_order o
++                LEFT JOIN bundle_purchase b ON b.order_id=o.id LEFT JOIN bundle_line l ON l.bundle_id=b.bundle_id
++                WHERE o.buyer_id=#{user} AND o.status='COMPLETED'
+             ) s JOIN item p ON p.id=s.item_id GROUP BY p.category
+         ) affinity ON affinity.category=i.category
+         LEFT JOIN item_visit v ON v.item_id=i.id AND v.user_id=#{user}
+diff --git a/src/main/java/cn/campustrade/mapper/FavoriteMapper.java b/src/main/java/cn/campustrade/mapper/FavoriteMapper.java
+index feccc07..a67d561 100644
+--- a/src/main/java/cn/campustrade/mapper/FavoriteMapper.java
++++ b/src/main/java/cn/campustrade/mapper/FavoriteMapper.java
+@@ -21,19 +21,19 @@ public interface FavoriteMapper {
+ 
+     // 下架后保留可移除的占位，不再展示卖家修改后的非公开内容。
+     @Select("""
+-        SELECT i.id, i.status,
+-          CASE WHEN i.status='ACTIVE' THEN i.title ELSE '商品暂不可用' END AS title,
+-          CASE WHEN i.status='ACTIVE' THEN i.cover ELSE NULL END AS cover,
+-          CASE WHEN i.status='ACTIVE' THEN i.price ELSE NULL END AS price,
+-          CASE WHEN i.status='ACTIVE' THEN i.stock ELSE 0 END AS stock
+-        FROM favorite f JOIN item i ON f.item_id=i.id
++        SELECT i.id, CASE WHEN a.enabled THEN i.status ELSE 'OFFLINE' END AS status,
++          CASE WHEN a.enabled AND i.status='ACTIVE' THEN i.title ELSE '商品暂不可用' END AS title,
++          CASE WHEN a.enabled AND i.status='ACTIVE' THEN i.cover ELSE NULL END AS cover,
++          CASE WHEN a.enabled AND i.status='ACTIVE' THEN i.price ELSE NULL END AS price,
++          CASE WHEN a.enabled AND i.status='ACTIVE' THEN i.stock ELSE 0 END AS stock
++        FROM favorite f JOIN item i ON f.item_id=i.id JOIN account a ON i.seller_id=a.id
+         WHERE f.user_id=#{user} ORDER BY f.id DESC LIMIT #{size} OFFSET #{offset}
+         """)
+     List<Row> list(long user, int size, int offset);
+ 
+     @Insert("""
+-        INSERT INTO notice(user_id, body, seen, created_at)
+-        SELECT user_id, #{body}, FALSE, #{now} FROM favorite WHERE item_id=#{item}
++        INSERT INTO notice(user_id, item_id, body, seen, created_at)
++        SELECT user_id, #{item}, #{body}, FALSE, #{now} FROM favorite WHERE item_id=#{item}
+         """)
+     int notifyDrop(long item, String body, long now);
+ }
+diff --git a/src/main/java/cn/campustrade/mapper/ItemMapper.java b/src/main/java/cn/campustrade/mapper/ItemMapper.java
+index dacfbfc..cf88816 100644
+--- a/src/main/java/cn/campustrade/mapper/ItemMapper.java
++++ b/src/main/java/cn/campustrade/mapper/ItemMapper.java
+@@ -10,6 +10,26 @@ public interface ItemMapper extends BaseMapper<Item> {
+     @Select("SELECT * FROM item WHERE id=#{id} FOR UPDATE")
+     Item lock(long id);
+ 
++    @Select("SELECT COUNT(*) FROM account WHERE id=#{id} AND enabled=TRUE")
++    boolean available(long id);
++
++    @Select("SELECT id FROM item WHERE seller_id=#{seller}")
++    List<Long> bySeller(long seller);
++
++    @Select("""
++        <script>
++        SELECT id FROM account WHERE enabled=TRUE AND id IN
++        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
++        </script>
++        """)
++    Set<Long> activeSellers(@Param("ids") List<Long> ids);
++
++    @Update("""
++        UPDATE trade_bid SET state='STALE', revision=revision+1
++        WHERE item_id=#{id} AND state IN ('OFFER','COUNTER','AGREED') AND expires>#{now}
++        """)
++    void retireBids(long id, long now);
++
+     record Image(long itemId, String imageId) {}
+ 
+     @Select("""
+diff --git a/src/main/java/cn/campustrade/model/Notice.java b/src/main/java/cn/campustrade/model/Notice.java
+index bf69ca0..ac3be05 100644
+--- a/src/main/java/cn/campustrade/model/Notice.java
++++ b/src/main/java/cn/campustrade/model/Notice.java
+@@ -8,6 +8,7 @@ public class Notice {
+     public Long id;
+     public Long userId;
+     public Long orderId;
++    public Long itemId;
+     public String body;
+     public Boolean seen;
+     public Long createdAt;
+diff --git a/src/main/java/cn/campustrade/order/Bargains.java b/src/main/java/cn/campustrade/order/Bargains.java
+new file mode 100644
+index 0000000..539865b
+--- /dev/null
++++ b/src/main/java/cn/campustrade/order/Bargains.java
+@@ -0,0 +1,132 @@
++package cn.campustrade.order;
++
++import cn.campustrade.common.*;
++import cn.campustrade.mapper.ItemMapper;
++import cn.campustrade.model.*;
++import jakarta.validation.constraints.*;
++import org.springframework.jdbc.core.*;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++import java.math.BigDecimal;
++import java.time.Duration;
++import java.util.*;
++
++@Service
++public class Bargains {
++    public enum Action { COUNTER, ACCEPT, REJECT, WITHDRAW }
++    public record Offer(@NotNull @Positive Long itemId,
++                        @NotNull @Positive @Digits(integer=7,fraction=2) BigDecimal amount) {}
++    public record Answer(@NotNull Action action, @NotNull @Min(0) Integer revision,
++                         @Positive @Digits(integer=7,fraction=2) BigDecimal amount) {}
++    public record Bid(long id, long itemId, String title, long sellerId, long buyerId, BigDecimal amount,
++                      BigDecimal listPrice, String state, int revision, long expires, Long orderId) {}
++    private static final long DAY = Duration.ofDays(1).toMillis();
++    private static final String SELECT = """
++            SELECT b.id,b.item_id,i.title,i.seller_id,b.buyer_id,b.amount,b.list_price,
++            CASE WHEN b.state IN ('OFFER','COUNTER','AGREED') AND b.expires<=? THEN 'EXPIRED'
++                 WHEN b.state IN ('OFFER','COUNTER','AGREED') AND b.list_price<>i.price THEN 'STALE'
++                 ELSE b.state END AS state,b.revision,b.expires,b.order_id
++            FROM trade_bid b JOIN item i ON i.id=b.item_id
++            """;
++    private static final RowMapper<Bid> ROW = DataClassRowMapper.newInstance(Bid.class);
++    private final JdbcTemplate db;
++    private final ItemMapper items;
++    private final TradeNotices notices;
++
++    public Bargains(JdbcTemplate db, ItemMapper items, TradeNotices notices) {
++        this.db = db;
++        this.items = items;
++        this.notices = notices;
++    }
++
++    public Api.Page<Bid> list(long user, int page, int size) {
++        String where = " WHERE b.buyer_id=? OR i.seller_id=?";
++        return Api.page(page,size,() -> db.queryForObject(
++                "SELECT COUNT(*) FROM trade_bid b JOIN item i ON i.id=b.item_id" + where,Long.class,user,user),
++                limit -> db.query(SELECT + where + " ORDER BY b.id DESC " + limit,ROW,System.currentTimeMillis(),user,user));
++    }
++
++    private Bid get(long id) {
++        return db.query(SELECT + " WHERE b.id=?",ROW,System.currentTimeMillis(),id)
++                .stream().findFirst().orElseThrow(Problem::missing);
++    }
++
++    private void validate(Item item, BigDecimal amount) {
++        if (item == null || !"ACTIVE".equals(item.status) || item.stock < 1 || !items.available(item.sellerId))
++            throw Problem.conflict("商品暂不可议价");
++        if (amount == null || amount.compareTo(item.price) >= 0) throw Problem.bad("报价需低于原价");
++    }
++
++    @Transactional
++    public Bid open(long user, Offer offer) {
++        Item item = items.lock(offer.itemId);
++        validate(item,offer.amount);
++        if (item.sellerId == user) throw Problem.bad("不能给自己的商品议价");
++        long now = System.currentTimeMillis();
++        if (db.queryForObject("""
++                SELECT COUNT(*) FROM trade_bid WHERE item_id=? AND buyer_id=? AND expires>?
++                AND state IN ('OFFER','COUNTER','AGREED') AND list_price=?
++                """,Long.class,item.id,user,now,item.price) > 0) throw Problem.conflict("已有有效报价，请到我的议价查看");
++        db.update("""
++                INSERT INTO trade_bid(item_id,buyer_id,amount,list_price,state,revision,expires)
++                VALUES(?,?,?,?,'OFFER',0,?)
++                """, item.id,user,offer.amount,item.price,now+DAY);
++        notices.item(item.sellerId,item.id,"收到报价 · " + item.title + "，请在我的议价处理");
++        return get(db.queryForObject("SELECT MAX(id) FROM trade_bid WHERE item_id=? AND buyer_id=?",Long.class,item.id,user));
++    }
++
++    @Transactional
++    public Bid answer(long user, long id, Answer answer) {
++        Bid old = get(id);
++        if (user != old.buyerId && user != old.sellerId) throw Problem.denied();
++        Item item = items.lock(old.itemId);
++        boolean seller = user == old.sellerId;
++        if (!Set.of("OFFER","COUNTER").contains(old.state)) throw Problem.conflict("报价已结束或价格已变动");
++        if (answer.action == Action.WITHDRAW) {
++            if (seller) throw Problem.denied();
++        } else if (seller != "OFFER".equals(old.state)) throw Problem.denied();
++        String state = switch (answer.action) {
++            case COUNTER -> {
++                if (!seller) throw Problem.denied();
++                validate(item,answer.amount);
++                if (answer.amount.compareTo(old.amount) <= 0) throw Problem.bad("还价需高于买家报价");
++                yield "COUNTER";
++            }
++            case ACCEPT -> {
++                validate(item,old.amount);
++                yield "AGREED";
++            }
++            case WITHDRAW -> "WITHDRAWN";
++            case REJECT -> "REJECTED";
++        };
++        long now = System.currentTimeMillis();
++        var amount = answer.action == Action.COUNTER ? answer.amount : old.amount;
++        if (item.price.compareTo(old.listPrice) != 0 || answer.revision != old.revision || db.update("""
++                UPDATE trade_bid SET amount=?,state=?,revision=revision+1,expires=?
++                WHERE id=? AND revision=? AND expires>? AND state IN ('OFFER','COUNTER')
++                """,amount,state,now+DAY,id,old.revision,now) != 1) throw Problem.conflict("报价已变动或到期，请刷新");
++        notices.item(seller ? old.buyerId : old.sellerId,item.id,"议价更新 · " + item.title + "，请查看我的议价");
++        return get(id);
++    }
++
++    public boolean matches(long order, Long bid) {
++        return db.queryForList("SELECT id FROM trade_bid WHERE order_id=?",Long.class,order)
++                .equals(bid == null ? List.of() : List.of(bid));
++    }
++
++    /** 先按原标价锁库存。总价只从服务端的双方协议取，绑定订单失败会回滚整个下单事务。 */
++    void price(TradeOrder order, long id) {
++        Bid bid = get(id);
++        if (order.buyerId != bid.buyerId || order.itemId != bid.itemId) throw Problem.denied();
++        if (!"AGREED".equals(bid.state) || order.unitPrice.compareTo(bid.listPrice) != 0)
++            throw Problem.conflict("协议已使用、过期或标价已变化");
++        order.total = bid.amount;
++    }
++
++    void bind(long order, long id) {
++        if (db.update("""
++                UPDATE trade_bid SET state='USED',revision=revision+1,order_id=?
++                WHERE id=? AND state='AGREED' AND expires>? AND order_id IS NULL
++                """,order,id,System.currentTimeMillis()) != 1) throw Problem.conflict("协议已使用或已过期");
++    }
++}
+diff --git a/src/main/java/cn/campustrade/order/ExchangeController.java b/src/main/java/cn/campustrade/order/ExchangeController.java
+new file mode 100644
+index 0000000..e719a91
+--- /dev/null
++++ b/src/main/java/cn/campustrade/order/ExchangeController.java
+@@ -0,0 +1,98 @@
++package cn.campustrade.order;
++
++import cn.campustrade.catalog.WaitList;
++import cn.campustrade.common.*;
++import cn.campustrade.model.*;
++import io.swagger.v3.oas.annotations.Operation;
++import io.swagger.v3.oas.annotations.tags.Tag;
++import jakarta.validation.Valid;
++import jakarta.validation.constraints.*;
++import org.springframework.security.core.annotation.AuthenticationPrincipal;
++import org.springframework.web.bind.annotation.*;
++import java.util.List;
++
++@RestController
++@RequestMapping("/api")
++@Tag(name="议价、候补与线下面交")
++public class ExchangeController {
++    public record Digits(@NotNull @Pattern(regexp="[0-9]{8}") String digits) {}
++    public record Change(@NotNull Handover.Extension action, @NotNull @Min(0) Integer revision) {}
++    private final WaitList waiting;
++    private final Handover handover;
++    private final Bargains bids;
++
++    public ExchangeController(WaitList waiting, Handover handover, Bargains bids) {
++        this.waiting = waiting;
++        this.handover = handover;
++        this.bids = bids;
++    }
++
++    @Operation(summary="查询本人参与的议价，含失效、过期及成交记录")
++    @GetMapping("/bids")
++    public Api<Api.Page<Bargains.Bid>> list(@AuthenticationPrincipal Account user,
++            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="10") int size) {
++        return Api.ok(bids.list(user.id,page,size));
++    }
++
++    @Operation(summary="买家发起单件报价，有效期一天，不占库存")
++    @PostMapping("/bids")
++    public Api<Bargains.Bid> open(@AuthenticationPrincipal Account user, @Valid @RequestBody Bargains.Offer offer) {
++        return Api.ok(bids.open(user.id,offer));
++    }
++
++    @Operation(summary="接受、拒绝、还价或撤回，必须携带当前 revision")
++    @PatchMapping("/bids/{id}")
++    public Api<Bargains.Bid> answer(@AuthenticationPrincipal Account user, @PathVariable long id,
++                                    @Valid @RequestBody Bargains.Answer answer) {
++        return Api.ok(bids.answer(user.id,id,answer));
++    }
++
++    @Operation(summary="查看可候补商品，传 seller 时改查该卖家有库存的在售商品")
++    @GetMapping("/showcase")
++    public Api<Api.Page<Item>> browse(@AuthenticationPrincipal Account user, @RequestParam(required=false) Long seller,
++            @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="12") int size) {
++        return Api.ok(waiting.browse(user.id,seller,page,size));
++    }
++
++    @Operation(summary="候补位次，0 表示未加入")
++    @GetMapping("/waiting/{item}")
++    public Api<Long> position(@AuthenticationPrincipal Account user, @PathVariable long item) {
++        return Api.ok(waiting.position(user.id,item));
++    }
++
++    @Operation(summary="加入或退出候补，join=false 表示退出")
++    @PutMapping("/waiting/{item}")
++    public Api<Long> join(@AuthenticationPrincipal Account user, @PathVariable long item, @RequestParam boolean join) {
++        return Api.ok(waiting.join(user.id,item,join));
++    }
++
++    @Operation(summary="订单详情及时间线，仅买卖双方和管理员可见")
++    @GetMapping("/orders/{id}")
++    public Api<Handover.Detail> detail(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        return Api.ok(handover.detail(user,id));
++    }
++
++    @Operation(summary="申请或答复面交延期，双方确认后延长一天")
++    @PatchMapping("/orders/{id}/extension")
++    public Api<Void> extend(@AuthenticationPrincipal Account user, @PathVariable long id, @Valid @RequestBody Change change) {
++        handover.extend(user.id,id,change.action,change.revision);
++        return Api.ok(null);
++    }
++
++    @Operation(summary="买家生成五分钟有效的一次性取货码，重新生成使旧码失效")
++    @PostMapping("/orders/{id}/pickup")
++    public Api<Handover.Code> issue(@AuthenticationPrincipal Account user, @PathVariable long id) {
++        return Api.ok(handover.issue(user.id,id));
++    }
++
++    @Operation(summary="卖家核验，错误返回 false，连续五次失败需重新生成")
++    @PutMapping("/orders/{id}/pickup")
++    public Api<Boolean> verify(@AuthenticationPrincipal Account user, @PathVariable long id,
++                               @Valid @RequestBody Digits code) {
++        return Api.ok(handover.verify(user.id,id,code.digits));
++    }
++
++    @Operation(summary="管理员查看最早逾期的 100 张待面交单")
++    @GetMapping("/admin/overdue")
++    public Api<List<Handover.Late>> late() { return Api.ok(handover.late()); }
++}
+diff --git a/src/main/java/cn/campustrade/order/GraduationService.java b/src/main/java/cn/campustrade/order/GraduationService.java
+index f40b3db..bf795dd 100644
+--- a/src/main/java/cn/campustrade/order/GraduationService.java
++++ b/src/main/java/cn/campustrade/order/GraduationService.java
+@@ -22,12 +22,15 @@ public class GraduationService {
+     public record Purchase(@NotNull @Positive @Digits(integer=7,fraction=2) BigDecimal expectedTotal,
+                            @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId) {}
+ 
++    private final cn.campustrade.catalog.WaitList waiting;
+     private final BundleMapper bundles;
+     private final ItemMapper items;
+     private final AccountMapper users;
+     private final MarketCache cache;
+ 
+-    public GraduationService(BundleMapper bundles, ItemMapper items, AccountMapper users, MarketCache cache) {
++    public GraduationService(BundleMapper bundles, ItemMapper items, AccountMapper users, MarketCache cache,
++                             cn.campustrade.catalog.WaitList waiting) {
++        this.waiting = waiting;
+         this.bundles = bundles;
+         this.items = items;
+         this.users = users;
+@@ -129,6 +132,7 @@ public class GraduationService {
+         for (var line : bundles.lines(List.of(id))) {
+             int changed = completed ? items.sold(line.itemId(),1,now) : items.release(line.itemId(),1,now);
+             if (changed != 1) throw Problem.conflict("清仓商品库存更新失败");
++            if (!completed) waiting.release(line.itemId(),1);
+             cache.evictOnCommit(line.itemId());
+         }
+         return true;
+diff --git a/src/main/java/cn/campustrade/order/Handover.java b/src/main/java/cn/campustrade/order/Handover.java
+new file mode 100644
+index 0000000..33bd6df
+--- /dev/null
++++ b/src/main/java/cn/campustrade/order/Handover.java
+@@ -0,0 +1,182 @@
++package cn.campustrade.order;
++
++import cn.campustrade.common.*;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import cn.campustrade.support.SupportService;
++import org.springframework.jdbc.core.*;
++import org.springframework.scheduling.annotation.Scheduled;
++import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++import java.security.*;
++import java.nio.charset.StandardCharsets;
++import java.time.Duration;
++import java.util.*;
++
++@Service
++public class Handover {
++    public record Progress(long deadline, Long applicant, int revision, Long validity, boolean verified) {}
++    public record Event(long at, String text) {}
++    public record Detail(TradeOrder order, Progress progress, List<Event> events) {}
++    public record Code(String digits, long until) {}
++    public record Late(long id, String title, long deadline, boolean verified) {}
++    public enum Extension { REQUEST, APPROVE, DECLINE }
++
++    private static final long DAY = Duration.ofDays(1).toMillis();
++    private final long initialWindow;
++    private final SecureRandom random = new SecureRandom();
++    private final JdbcTemplate db;
++    private final TradeOrderMapper orders;
++    private final TradeNotices notices;
++    private final GraduationService packs;
++    private final SupportService support;
++    private final MeetingService meetings;
++
++    public Handover(JdbcTemplate db, TradeOrderMapper orders, TradeNotices notices, GraduationService packs,
++                    SupportService support, MeetingService meetings,
++                    @org.springframework.beans.factory.annotation.Value("${trade.handover-minutes:2880}") int minutes) {
++        if (minutes < 1 || minutes > 43200) throw new IllegalArgumentException("面交期限应为 1 至 43200 分钟");
++        this.initialWindow = Duration.ofMinutes(minutes).toMillis();
++        this.db = db;
++        this.orders = orders;
++        this.notices = notices;
++        this.packs = packs;
++        this.support = support;
++        this.meetings = meetings;
++    }
++
++    private Progress progress(long id) {
++        return db.queryForObject("SELECT deadline,applicant,revision,validity,verified FROM handover WHERE order_id=?",
++                DataClassRowMapper.newInstance(Progress.class),id);
++    }
++
++    @Transactional(readOnly=true)
++    public Detail detail(Account user, long id) {
++        var order = orders.selectById(id);
++        if (order == null) throw Problem.missing();
++        if (!user.id.equals(order.buyerId) && !user.id.equals(order.sellerId) && !"ADMIN".equals(user.roleName))
++            throw Problem.denied();
++        var rows = List.of(order);
++        packs.attach(rows);
++        meetings.attach(rows);
++        support.attach(user.id,rows);
++        // 复用历史订单通知。买卖双方同一事件的两条副本仅展示一次，不读取会话或申诉凭证。
++        var events = new ArrayList<Event>();
++        db.query("SELECT created_at,body FROM notice WHERE order_id=? ORDER BY id", (RowCallbackHandler) rs -> {
++            long time = rs.getLong(1);
++            String text = rs.getString(2).replaceFirst("^订单 #[0-9]+ · ","");
++            if (!events.isEmpty()) {
++                var last = events.get(events.size()-1);
++                if (last.text.equals(text) && Math.abs(time-last.at)<2000) return;
++            }
++            events.add(new Event(time,text));
++        },id);
++        return new Detail(order,"ACCEPTED".equals(order.status) ? progress(id) : null,events);
++    }
++
++    void transition(TradeOrder order, String target, long now, boolean admin) {
++        if ("ACCEPTED".equals(target)) {
++            db.update("INSERT INTO handover(order_id,deadline) VALUES(?,?)",order.id,now+initialWindow);
++        } else if ("ACCEPTED".equals(order.status)) {
++            Progress p = progress(order.id);
++            if ("COMPLETED".equals(target) && p.validity != null && !p.verified)
++                throw Problem.conflict("已启用取货码，请卖家核验后再确认收货");
++            if ("CANCELLED".equals(target) && p.verified && !admin)
++                throw Problem.conflict("取货已核验，如有争议请联系管理员");
++            db.update("DELETE FROM handover WHERE order_id=?",order.id);
++        }
++    }
++
++    private TradeOrder lock(long user, long id) {
++        var order = orders.lock(id);
++        if (order == null) throw Problem.missing();
++        if (user != order.buyerId && user != order.sellerId) throw Problem.denied();
++        if (!"ACCEPTED".equals(order.status)) throw Problem.conflict("订单已不在待面交阶段");
++        return order;
++    }
++
++    private void both(TradeOrder order, String text) {
++        notices.send(order.buyerId,order.id,text);
++        notices.send(order.sellerId,order.id,text);
++    }
++
++    @Transactional
++    public void extend(long user, long id, Extension action, int revision) {
++        var order = lock(user,id);
++        Progress p = progress(id);
++        if (revision != p.revision || p.verified) throw Problem.conflict("面交状态已变化，请刷新");
++        if (action == Extension.REQUEST) {
++            if (p.applicant != null) throw Problem.conflict("已有待确认的延期");
++            db.update("UPDATE handover SET applicant=?, revision=revision+1 WHERE order_id=?",user,id);
++            both(order,(user == order.buyerId ? "买家" : "卖家") + "申请延期一天，请另一方确认");
++            return;
++        }
++        if (p.applicant == null || user == p.applicant) throw Problem.denied();
++        boolean approve = action == Extension.APPROVE;
++        long deadline = approve ? Math.max(p.deadline,System.currentTimeMillis())+DAY : p.deadline;
++        db.update("""
++                UPDATE handover SET applicant=NULL,revision=revision+1,deadline=?,
++                reminded=CASE WHEN ? THEN FALSE ELSE reminded END WHERE order_id=?
++                """,deadline,approve,id);
++        both(order,approve ? "面交延期一天已确认" : "延期申请未通过");
++    }
++
++    private String hash(long id, String code) {
++        try {
++            byte[] data = (id + ":" + code).getBytes(StandardCharsets.UTF_8);
++            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
++        } catch (NoSuchAlgorithmException ex) {
++            throw new IllegalStateException(ex);
++        }
++    }
++
++    @Transactional
++    public Code issue(long user, long id) {
++        var order = lock(user,id);
++        if (order.buyerId != user) throw Problem.denied();
++        if (progress(id).verified) throw Problem.conflict("已经核验");
++        String digits = String.format(Locale.ROOT,"%08d",random.nextInt(100000000));
++        long until = System.currentTimeMillis()+300000;
++        db.update("UPDATE handover SET code_hash=?,validity=?,attempts=0 WHERE order_id=?",hash(id,digits),until,id);
++        return new Code(digits,until);
++    }
++
++    @Transactional
++    public boolean verify(long user, long id, String code) {
++        var order = lock(user,id);
++        if (order.sellerId != user) throw Problem.denied();
++        // 错误也要提交计数，不能抛出异常让事务回滚。
++        if (db.update("""
++                UPDATE handover SET attempts=attempts+1 WHERE order_id=? AND verified=FALSE
++                AND attempts<5 AND validity>?
++                """,id,System.currentTimeMillis()) != 1) throw Problem.conflict("取货码不可用，请买家重新生成或刷新状态");
++        if (db.update("""
++                UPDATE handover SET verified=TRUE,code_hash=NULL,applicant=NULL,revision=revision+1
++                WHERE order_id=? AND code_hash=?
++                """,id,hash(id,code)) != 1) return false;
++        both(order,"卖家已核验取货码，请买家验货后确认收货");
++        return true;
++    }
++
++    public List<Late> late() {
++        return db.query("""
++                SELECT h.order_id AS id,o.title,h.deadline,h.verified FROM handover h
++                JOIN trade_order o ON h.order_id=o.id WHERE h.deadline<=? ORDER BY h.deadline LIMIT 100
++                """,DataClassRowMapper.newInstance(Late.class),System.currentTimeMillis());
++    }
++
++    // 到期只提醒，不擅自结束已收款或已面交的订单。条件更新确保同一时限只通知一次。
++    @Transactional
++    @Scheduled(fixedDelayString="${trade.scan-ms}", initialDelayString="${trade.scan-ms}")
++    public void remind() {
++        long now = System.currentTimeMillis();
++        for (long id : db.queryForList("""
++                SELECT order_id FROM handover WHERE deadline<=? AND reminded=FALSE ORDER BY deadline LIMIT 50
++                """,Long.class,now)) {
++            var order = orders.lock(id);
++            if ("ACCEPTED".equals(order.status) && db.update("""
++                    UPDATE handover SET reminded=TRUE WHERE order_id=? AND deadline<=? AND reminded=FALSE
++                    """,id,now) == 1) both(order,"面交已超时，请核实交接情况、协商延期或联系管理员");
++        }
++    }
++}
+diff --git a/src/main/java/cn/campustrade/order/MeetingService.java b/src/main/java/cn/campustrade/order/MeetingService.java
+index 7ce7ff8..79c8fe0 100644
+--- a/src/main/java/cn/campustrade/order/MeetingService.java
++++ b/src/main/java/cn/campustrade/order/MeetingService.java
+@@ -21,8 +21,11 @@ public class MeetingService {
+     private final TradeOrderMapper orders;
+     private final MeetingMapper meetings;
+     private final NoticeMapper notices;
++    private final org.springframework.jdbc.core.JdbcTemplate db;
+ 
+-    public MeetingService(TradeOrderMapper orders, MeetingMapper meetings, NoticeMapper notices) {
++    public MeetingService(TradeOrderMapper orders, MeetingMapper meetings, NoticeMapper notices,
++                          org.springframework.jdbc.core.JdbcTemplate db) {
++        this.db = db;
+         this.orders = orders;
+         this.meetings = meetings;
+         this.notices = notices;
+@@ -79,6 +82,8 @@ public class MeetingService {
+         meeting.confirmed = true;
+         meeting.version++;
+         meetings.updateById(meeting);
++        long minimum = meeting.meetAt + Duration.ofDays(1).toMillis();
++        db.update("UPDATE handover SET deadline=?,reminded=FALSE WHERE order_id=? AND deadline<?",minimum,id,minimum);
+         notifyPeer(order, user, meeting, "已确认面交");
+         return meeting;
+     }
+diff --git a/src/main/java/cn/campustrade/order/OrderService.java b/src/main/java/cn/campustrade/order/OrderService.java
+index 1842df3..2b1dfc3 100644
+--- a/src/main/java/cn/campustrade/order/OrderService.java
++++ b/src/main/java/cn/campustrade/order/OrderService.java
+@@ -24,10 +24,17 @@ public class OrderService {
+     private final PromotionService promotions;
+     private final GraduationService graduation;
+     private final long ttl;
++    private final Bargains bids;
++    private final Handover handover;
++    private final cn.campustrade.catalog.WaitList waiting;
+ 
+     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
+                         NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet,
+-                        PromotionService promotions, GraduationService graduation) {
++                        PromotionService promotions, GraduationService graduation, Bargains bids,
++                        Handover handover, cn.campustrade.catalog.WaitList waiting) {
++        this.bids = bids;
++        this.handover = handover;
++        this.waiting = waiting;
+         this.graduation = graduation;
+         this.promotions = promotions;
+         this.wallet = wallet;
+@@ -42,7 +49,10 @@ public class OrderService {
+     public record Checkout(@NotNull @Positive Long itemId, @Min(1) @Max(99) int quantity,
+                            @NotNull @DecimalMin("0.01") @Digits(integer=7, fraction=2) BigDecimal expectedPrice,
+                            @NotNull @Pattern(regexp="[a-zA-Z0-9_-]{8,64}") String requestId,
+-                           @Positive Long promotionId) {
++                           @Positive Long promotionId, @Positive Long bidId) {
++        public Checkout(Long itemId, int quantity, BigDecimal expectedPrice, String requestId, Long promotionId) {
++            this(itemId,quantity,expectedPrice,requestId,promotionId,null);
++        }
+         public Checkout(Long itemId, int quantity, BigDecimal expectedPrice, String requestId) {
+             this(itemId, quantity, expectedPrice, requestId, null);
+         }
+@@ -54,7 +64,7 @@ public class OrderService {
+         if (prior != null) {
+             if (graduation.purchased(prior.id) != null || !prior.itemId.equals(req.itemId) || prior.quantity != req.quantity
+                     || prior.unitPrice.compareTo(req.expectedPrice) != 0
+-                    || !promotions.matches(prior.id, req.promotionId)) {
++                    || !bids.matches(prior.id,req.bidId) || !promotions.matches(prior.id, req.promotionId)) {
+                 throw Problem.conflict("相同请求号不能用于不同订单");
+             }
+             return prior;
+@@ -82,9 +92,14 @@ public class OrderService {
+         order.status = "PENDING";
+         order.createdAt = order.updatedAt = now;
+         order.expiresAt = now + ttl;
++        if (req.bidId != null) {
++            if (req.quantity != 1 || req.promotionId != null) throw Problem.bad("议价仅限单件，不可叠加优惠");
++            bids.price(order,req.bidId);
++        }
+         Promotion rule = promotions.apply(order, req.promotionId);
+         orders.insert(order);
+         promotions.bind(order, rule);
++        if (req.bidId != null) bids.bind(order.id,req.bidId);
+         announce(order, "已下单，等待卖家接单");
+         cache.evictOnCommit(item.id);
+         return order;
+@@ -124,7 +139,7 @@ public class OrderService {
+         if (order == null) throw Problem.missing();
+         long now = System.currentTimeMillis();
+         String target = OrderPolicy.next(order, action, actor, admin, now);
+-        return apply(order, target, now);
++        return apply(order, target, now, admin);
+     }
+ 
+     /** 每张过期单独立提交，避免一批中某张被抢先处理影响其他订单。 */
+@@ -132,11 +147,12 @@ public class OrderService {
+     public void expire(long id, long now) {
+         var order = orders.lock(id);
+         if (order != null && "PENDING".equals(order.status) && order.expiresAt <= now) {
+-            apply(order, "EXPIRED", now);
++            apply(order, "EXPIRED", now, false);
+         }
+     }
+ 
+-    private TradeOrder apply(TradeOrder order, String target, long now) {
++    private TradeOrder apply(TradeOrder order, String target, long now, boolean admin) {
++        handover.transition(order,target,now,admin);
+         // 同时取消、确认或超时，只有成功更新状态的事务能改变库存及发送通知。
+         if (orders.transition(order.id, order.status, target, now) != 1) {
+             throw Problem.conflict("订单状态已变化，请刷新");
+@@ -148,6 +164,7 @@ public class OrderService {
+                 if (!graduation.finish(order.id,false,now)) {
+                     if (items.release(order.itemId, order.quantity, now) != 1) throw Problem.missing();
+                     promotions.restore(order.id);
++                    waiting.release(order.itemId,order.quantity);
+                 }
+                 yield "EXPIRED".equals(target) ? "已超时，库存已释放" : "已取消，库存已释放";
+             }
+diff --git a/src/main/java/cn/campustrade/order/TradeController.java b/src/main/java/cn/campustrade/order/TradeController.java
+index 48456d6..7342bb3 100644
+--- a/src/main/java/cn/campustrade/order/TradeController.java
++++ b/src/main/java/cn/campustrade/order/TradeController.java
+@@ -49,7 +49,7 @@ public class TradeController {
+     }
+ 
+     @Operation(summary="预订商品，可选用一场秒杀或一张已领优惠券",
+-            description="expectedPrice 是商品原单价，promotionId 可省略。折后总额由服务端计算。重试使用相同请求号，改数量或活动需换号。")
++            description="expectedPrice 是商品原单价，promotionId 可省略。议价时传 bidId，只允许单件且不能叠加活动。折后总额由服务端计算。重试使用相同请求号，改数量或活动需换号。")
+     @PostMapping("/orders")
+     public Api<TradeOrder> create(@AuthenticationPrincipal Account user,
+                                   @Valid @RequestBody OrderService.Checkout request) {
+@@ -88,10 +88,10 @@ public class TradeController {
+ 
+             - ACCEPT 接单。仅卖家可对 PENDING（待接单）订单操作。服务器时间必须早于 expiresAt（毫秒时间戳）。
+               恰好到期或已超时，即使仍显示待接单也返回 409。非卖家返回 403。
+-            - COMPLETE 确认收货。仅买家可对 ACCEPTED（已接单）订单操作。请在线下面交后确认，成功后变为 COMPLETED（已完成）。
++            - COMPLETE 确认收货。仅买家可对 ACCEPTED（已接单）订单操作。请在线下面交后确认，生成取货码后须先由卖家核验，成功后变为 COMPLETED（已完成）。
+               对已存在的订单先检查身份，非买家返回 403。买家重复确认返回 409，尚未接单、已取消或已超时也返回 409。
+             - CANCEL 取消。买卖双方都能取消 PENDING 或 ACCEPTED（待面交）的订单，成功后归还库存并通知双方。
+-              管理员处理他人订单请使用管理入口。
++              管理员处理他人订单请使用管理入口。取货码核验成功后仅管理员可以取消。
+             """,
+         responses = {
+             @ApiResponse(responseCode = "200", description = "返回更新后的订单。data.status 分别为接单 ACCEPTED、确认收货 COMPLETED、取消 CANCELLED",
+diff --git a/src/main/java/cn/campustrade/support/ReportService.java b/src/main/java/cn/campustrade/support/ReportService.java
+index 4c0b9c4..1cac668 100644
+--- a/src/main/java/cn/campustrade/support/ReportService.java
++++ b/src/main/java/cn/campustrade/support/ReportService.java
+@@ -74,6 +74,7 @@ public class ReportService {
+                 var update = new UpdateWrapper<Account>().eq("id", item.sellerId).ne("role_name", "ADMIN")
+                         .set("enabled", false).setSql("token_version=token_version+1");
+                 if (accounts.update(null, update) != 1) throw Problem.bad("不能停用管理账号");
++                catalog.sellerChanged(item.sellerId);
+             }
+             catalog.status(admin, item.id, true, false);
+             outcome = suspend ? "已封禁商品并停用卖家账号" : "已封禁商品";
+diff --git a/src/main/resources/schema.sql b/src/main/resources/schema.sql
+index f477c9e..c339189 100644
+--- a/src/main/resources/schema.sql
++++ b/src/main/resources/schema.sql
+@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS notice (
+   id BIGINT AUTO_INCREMENT PRIMARY KEY,
+   user_id BIGINT NOT NULL,
+   order_id BIGINT,
++  item_id BIGINT,
+   body VARCHAR(256) NOT NULL,
+   seen BOOLEAN NOT NULL DEFAULT FALSE,
+   created_at BIGINT NOT NULL,
+@@ -100,10 +101,11 @@ CREATE TABLE IF NOT EXISTS chat_room (
+   buyer_id BIGINT NOT NULL,
+   seller_id BIGINT NOT NULL,
+   last_id BIGINT,
++  context_order BIGINT DEFAULT 0 NOT NULL,
+   FOREIGN KEY (item_id) REFERENCES item(id),
+   FOREIGN KEY (buyer_id) REFERENCES account(id),
+   FOREIGN KEY (seller_id) REFERENCES account(id),
+-  UNIQUE (item_id, buyer_id),
++  CONSTRAINT uk_room_context UNIQUE (item_id, buyer_id, context_order),
+   INDEX idx_chat_buyer (buyer_id, last_id),
+   INDEX idx_chat_seller (seller_id, last_id)
+ );
+@@ -353,3 +355,45 @@ CREATE TABLE IF NOT EXISTS bundle_purchase (
+   FOREIGN KEY (order_id) REFERENCES trade_order(id),
+   FOREIGN KEY (bundle_id) REFERENCES graduation_bundle(id)
+ );
++
++-- 每次面交的时限及核验只属于一张订单。验证码不以明文落库。
++CREATE TABLE IF NOT EXISTS handover (
++  order_id BIGINT PRIMARY KEY,
++  deadline BIGINT NOT NULL,
++  reminded BOOLEAN DEFAULT FALSE NOT NULL,
++  applicant BIGINT,
++  revision INT DEFAULT 0 NOT NULL,
++  code_hash VARCHAR(64),
++  validity BIGINT,
++  attempts INT DEFAULT 0 NOT NULL,
++  verified BOOLEAN DEFAULT FALSE NOT NULL,
++  FOREIGN KEY (order_id) REFERENCES trade_order(id),
++  INDEX idx_deadline (reminded, deadline)
++);
++
++CREATE TABLE IF NOT EXISTS trade_bid (
++  id BIGINT AUTO_INCREMENT PRIMARY KEY,
++  item_id BIGINT NOT NULL,
++  buyer_id BIGINT NOT NULL,
++  amount DECIMAL(10,2) NOT NULL,
++  list_price DECIMAL(10,2) NOT NULL,
++  state VARCHAR(16) NOT NULL,
++  revision INT NOT NULL,
++  expires BIGINT NOT NULL,
++  order_id BIGINT UNIQUE,
++  FOREIGN KEY (item_id) REFERENCES item(id),
++  FOREIGN KEY (buyer_id) REFERENCES account(id),
++  FOREIGN KEY (order_id) REFERENCES trade_order(id),
++  INDEX idx_bid_buyer (buyer_id,id),
++  INDEX idx_bid_item (item_id,buyer_id,state)
++);
++
++CREATE TABLE IF NOT EXISTS wait_entry (
++  id BIGINT AUTO_INCREMENT PRIMARY KEY,
++  item_id BIGINT NOT NULL,
++  user_id BIGINT NOT NULL,
++  FOREIGN KEY (item_id) REFERENCES item(id),
++  FOREIGN KEY (user_id) REFERENCES account(id),
++  UNIQUE (item_id,user_id),
++  INDEX idx_queue (item_id,id)
++);
+diff --git a/src/test/java/cn/campustrade/PhaseSixIntegrationTest.java b/src/test/java/cn/campustrade/PhaseSixIntegrationTest.java
+new file mode 100644
+index 0000000..7a7e0f7
+--- /dev/null
++++ b/src/test/java/cn/campustrade/PhaseSixIntegrationTest.java
+@@ -0,0 +1,284 @@
++package cn.campustrade;
++
++import cn.campustrade.catalog.CatalogService;
++import cn.campustrade.mapper.*;
++import cn.campustrade.model.*;
++import cn.campustrade.order.OrderService;
++import com.fasterxml.jackson.databind.*;
++import org.junit.jupiter.api.*;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
++import org.springframework.boot.test.context.SpringBootTest;
++import org.springframework.jdbc.core.JdbcTemplate;
++import org.springframework.test.web.servlet.MockMvc;
++import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
++
++import java.math.BigDecimal;
++import java.util.*;
++import java.util.concurrent.*;
++import static cn.campustrade.catalog.CatalogService.*;
++import static org.junit.jupiter.api.Assertions.*;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++@SpringBootTest(properties = {
++        "spring.datasource.url=jdbc:h2:mem:phase_six;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
++        "spring.profiles.active=local", "trade.scan-ms=600000", "logging.level.root=WARN"})
++@AutoConfigureMockMvc
++@TestInstance(TestInstance.Lifecycle.PER_CLASS)
++class PhaseSixIntegrationTest {
++    @Autowired MockMvc mvc;
++    @Autowired ObjectMapper json;
++    @Autowired CatalogService catalog;
++    @Autowired OrderService orders;
++    @Autowired JdbcTemplate jdbc;
++    @Autowired ItemMapper items;
++
++    @Autowired cn.campustrade.auth.AccountService accounts;
++    String buyer, seller, admin, other;
++    long buyerId, sellerId;
++    Item item;
++
++    private JsonNode request(String auth, MockHttpServletRequestBuilder req, int expected) throws Exception {
++        if (auth != null) req.header("Authorization", auth);
++        var res = mvc.perform(req).andExpect(status().is(expected)).andReturn().getResponse();
++        return json.readTree(res.getContentAsByteArray()).path("data");
++    }
++
++    private MockHttpServletRequestBuilder body(MockHttpServletRequestBuilder req, Object data) throws Exception {
++        return req.contentType("application/json").content(json.writeValueAsBytes(data));
++    }
++
++    private JsonNode login(String name) throws Exception {
++        return request(null, body(post("/api/auth/login"), Map.of("username", name, "password", "Campus@123")), 200);
++    }
++
++
++    @BeforeAll void commonUsers() throws Exception {
++        admin = "Bearer " + login("admin").path("token").asText();
++        other = "Bearer " + login("buyer").path("token").asText();
++    }
++
++    private JsonNode createUser() throws Exception {
++        String name = "u" + UUID.randomUUID().toString().substring(0, 8);
++        accounts.create(name, "Campus@123", name, "东校区", "USER");
++        return login(name);
++    }
++
++    @BeforeEach void publish() throws Exception {
++        var b = createUser();
++        var s = createUser();
++        buyerId = b.at("/user/id").asLong();
++        sellerId = s.at("/user/id").asLong();
++        buyer = "Bearer " + b.path("token").asText();
++        seller = "Bearer " + s.path("token").asText();
++        item = catalog.save(sellerId, null, new Form("台灯", "磨砂", Category.LIFE, Quality.GOOD,
++                "书店", "0", new BigDecimal("29.90"), 2, null, null));
++    }
++
++    private List<Integer> race(Callable<Integer> a, Callable<Integer> b) throws Exception {
++        var pool = Executors.newFixedThreadPool(2);
++        var gate = new CyclicBarrier(2);
++        try {
++            var x = pool.submit(() -> { gate.await(5, TimeUnit.SECONDS); return a.call(); });
++            var y = pool.submit(() -> { gate.await(5, TimeUnit.SECONDS); return b.call(); });
++            var results = new ArrayList<>(List.of(x.get(10, TimeUnit.SECONDS), y.get(10, TimeUnit.SECONDS)));
++            Collections.sort(results);
++            return results;
++        } finally {
++            pool.shutdownNow();
++        }
++    }
++
++    private int statusOf(String auth, MockHttpServletRequestBuilder req) throws Exception {
++        return mvc.perform(req.header("Authorization", auth)).andReturn().getResponse().getStatus();
++    }
++
++
++    private int unread() throws Exception {
++        return request(buyer,get("/api/notices/unread"),200).asInt();
++    }
++
++    private Map<String,Object> pack(Long first, Long last) {
++        return Map.of("title","宿舍套装","location","校门","days",7,"total",35,"itemIds",List.of(last,first));
++    }
++
++    private long create(Item second) throws Exception {
++        return request(seller,body(post("/api/bundles"),pack(item.id,second.id)),200).get("id").asLong();
++    }
++
++    private MockHttpServletRequestBuilder buy(long id, String key) throws Exception {
++        return body(post("/api/bundles/"+id+"/orders"),Map.of("requestId",key,"expectedTotal",35));
++    }
++
++    private long purchase(long id, String key) throws Exception {
++        return request(buyer,buy(id,key),200).get("id").asLong();
++    }
++
++
++    @Autowired cn.campustrade.order.Handover handover;
++
++    private long place(int quantity) {
++        return orders.place(buyerId,new OrderService.Checkout(item.id,quantity,item.price,UUID.randomUUID().toString())).id;
++    }
++
++    private String accept() throws Exception {
++        String path = "/api/orders/"+place(1);
++        request(seller,post(path+"/ACCEPT"),200);
++        return path;
++    }
++
++    @Test void disabledSellerDisappearsEvenAfterCacheWarmup() throws Exception {
++        var path = "/api/items/"+item.id;
++        request(null,get(path),200);
++        request(null,get("/api/items/hot"),200);
++        request(admin,patch("/api/admin/users/"+sellerId+"?enabled=false"),200);
++        request(null,get(path),404);
++        for (String endpoint : List.of("/api/items/hot","/api/items","/api/showcase?seller="+sellerId))
++            assertFalse(request(buyer,get(endpoint),200).findValuesAsText("id").contains(item.id.toString()));
++        request(admin,patch("/api/admin/users/"+sellerId+"?enabled=true"),200);
++        request(null,get(path),200);
++    }
++
++    @Test void budgetCrossingAndRelistingLinkToItem() throws Exception {
++        for (int i=0;i<2;i++) request(buyer,body(post("/api/community/wants"),
++                Map.of("category","LIFE","keyword","台灯","budget",25)),200);
++        for (String price : List.of("26","25","24")) {
++            item = catalog.save(sellerId,item.id,new Form("台灯","自用",Category.LIFE,Quality.GOOD,
++                    "楼下","0",new BigDecimal(price),2,item.version,null));
++        }
++        assertEquals(1,unread());
++        catalog.status(sellerId,item.id,false,false);
++        catalog.status(sellerId,item.id,false,true);
++        catalog.status(sellerId,item.id,false,true);
++        assertEquals(2,unread());
++        assertEquals(item.id.longValue(),request(buyer,get("/api/notices"),200).at("/rows/0/itemId").asLong());
++    }
++
++    @Test void bundleChatHasItsOwnRoomAndAllCategoriesCount() throws Exception {
++        var book = catalog.save(sellerId,null,new Form("教材","自用",Category.BOOKS,Quality.GOOD,
++                "楼下","0",new BigDecimal("15"),2,null,null));
++        long id = purchase(create(book),"bundle_room");
++        var room = request(buyer,post("/api/chats/orders/"+id),200);
++        assertEquals(id,room.get("contextOrder").asLong());
++        assertNotEquals(room.get("id"),request(buyer,post("/api/chats?itemId="+item.id),200).get("id"));
++        assertEquals(room.get("id"),request(seller,post("/api/chats/orders/"+id),200).get("id"));
++        assertEquals(2,request(seller,get("/api/orders/"+id),200).at("/order/bundleLines").size());
++        request(other,get("/api/orders/"+id),403);
++        request(seller,post("/api/orders/"+id+"/ACCEPT"),200);
++        request(buyer,post("/api/orders/"+id+"/COMPLETE"),200);
++        var extra = catalog.save(sellerId,null,new Form("耳机","自用",Category.DIGITAL,Quality.GOOD,
++                "楼下","0",BigDecimal.TEN,1,null,null));
++        var list = request(buyer,get("/api/me/recommendations"),200).findValuesAsText("id");
++        assertTrue(list.contains(book.id.toString()));
++        assertTrue(!list.contains(extra.id.toString()) || list.indexOf(book.id.toString()) < list.indexOf(extra.id.toString()));
++    }
++
++    @Test void overdueRemindsOnlyOnceAndExtensionNeedsTheOtherParty() throws Exception {
++        String path = accept();
++        jdbc.update("UPDATE handover SET deadline=1 WHERE order_id=?",Long.valueOf(path.substring(12)));
++        handover.remind();
++        handover.remind();
++        assertEquals(3,unread());
++        request(other,get("/api/admin/overdue"),403);
++        assertEquals(1,request(admin,get("/api/admin/overdue"),200).size());
++        request(buyer,body(patch(path+"/extension"),Map.of("action","REQUEST","revision",0)),200);
++        var approve = Map.of("action","APPROVE","revision",1);
++        request(buyer,body(patch(path+"/extension"),approve),403);
++        request(seller,body(patch(path+"/extension"),approve),200);
++        request(seller,body(patch(path+"/extension"),approve),409);
++        assertEquals(0,request(admin,get("/api/admin/overdue"),200).size());
++        assertEquals(5,request(buyer,get(path),200).get("events").size());
++    }
++
++    @Test void pickupIsBoundToOrderAndMustBeVerifiedOnce() throws Exception {
++        String path = accept();
++        String pickup = path+"/pickup";
++        request(seller,post(pickup),403);
++        var digits = request(buyer,post(pickup),200).get("digits").asText();
++        assertEquals(8,digits.length());
++        assertFalse(request(seller,get(path),200).toString().contains(digits));
++        request(buyer,post(path+"/COMPLETE"),409);
++        var code = Map.of("digits",digits);
++        request(buyer,body(put(pickup),code),403);
++        request(other,body(put(pickup),code),403);
++        assertEquals(List.of(200,409),race(() -> statusOf(seller,body(put(pickup),code)),
++                () -> statusOf(seller,body(put(pickup),code))));
++        request(buyer,post(path+"/CANCEL"),409);
++        request(buyer,post(path+"/COMPLETE"),200);
++        request(seller,body(put(pickup),code),409);
++        assertEquals("COMPLETED",request(buyer,get(path),200).at("/order/status").asText());
++    }
++
++    @Test void wrongAttemptsAndExpiredCodes() throws Exception {
++        String path = accept();
++        String pickup = path+"/pickup";
++        var digits = request(buyer,post(pickup),200).get("digits").asText();
++        var wrong = Map.of("digits",digits.equals("00000000") ? "11111111" : "00000000");
++        for (int i=0;i<5;i++) assertFalse(request(seller,body(put(pickup),wrong),200).asBoolean());
++        request(seller,body(put(pickup),Map.of("digits",digits)),409);
++        request(buyer,post(pickup),200);
++        jdbc.update("UPDATE handover SET validity=1 WHERE order_id=?",Long.valueOf(path.substring(12)));
++        request(seller,body(put(pickup),wrong),409);
++    }
++
++    @Test void firstInFirstOutAndSellerProfile() throws Exception {
++        request(buyer,put("/api/community/follows/"+sellerId),200);
++        assertEquals(1,request(buyer,get("/api/community/sellers/"+sellerId),200).get("followers").asInt());
++        String wait = "/api/waiting/"+item.id;
++        request(other,put(wait+"?join=true"),409);
++        long one = place(1);
++        long two = place(1);
++        assertEquals(0,request(buyer,get("/api/showcase?seller="+sellerId),200).get("total").asInt());
++        request(seller,put(wait+"?join=true"),409);
++        for (int i=0;i<2;i++) assertEquals(1,request(other,put(wait+"?join=true"),200).asInt());
++        assertEquals(2,request(buyer,put(wait+"?join=true"),200).asInt());
++        request(seller,post("/api/orders/"+one+"/CANCEL"),200);
++        assertEquals(0,request(other,get(wait),200).asInt());
++        assertEquals(1,request(buyer,get(wait),200).asInt());
++        request(seller,post("/api/orders/"+two+"/CANCEL"),200);
++        assertEquals(0,request(buyer,get(wait),200).asInt());
++        assertEquals(1,request(buyer,get("/api/showcase?seller="+sellerId),200).get("total").asInt());
++    }
++
++    private String bid() throws Exception {
++        return "/api/bids/"+request(buyer,body(post("/api/bids"),Map.of("itemId",item.id,"amount",18)),200).get("id");
++    }
++
++    @Test void counterAgreementAndSingleSpend() throws Exception {
++        String path = bid();
++        var accept = Map.of("action","ACCEPT","revision",0);
++        request(buyer,body(patch(path),accept),403);
++        request(other,body(patch(path),accept),403);
++        request(seller,body(patch(path),Map.of("action","COUNTER","revision",0,"amount",20)),200);
++        var agreed = request(buyer,body(patch(path),Map.of("action","ACCEPT","revision",1)),200);
++        var checkout = new HashMap<String,Object>(Map.of("itemId",item.id,"quantity",1,"expectedPrice",item.price,
++                "requestId","bid_order01","bidId",agreed.get("id").asLong()));
++        request(other,body(post("/api/orders"),checkout),403);
++        var result = request(buyer,body(post("/api/orders"),checkout),200);
++        assertEquals(20,result.get("total").asInt());
++        assertEquals(result,request(buyer,body(post("/api/orders"),checkout),200));
++        checkout.put("requestId","bid_order02");
++        request(buyer,body(post("/api/orders"),checkout),409);
++        assertEquals(1,items.selectById(item.id).stock);
++        assertEquals("USED",request(buyer,get("/api/bids"),200).at("/rows/0/state").asText());
++    }
++
++    @Test void changedPriceCannotConsumeAnAgreement() throws Exception {
++        String path = bid();
++        request(seller,body(patch(path),Map.of("action","ACCEPT","revision",0)),200);
++        catalog.save(sellerId,item.id,new Form("台灯","自用",Category.LIFE,Quality.GOOD,
++                "楼下","0",new BigDecimal("28"),2,item.version,null));
++        assertEquals("STALE",request(buyer,get("/api/bids"),200).at("/rows/0/state").asText());
++        request(buyer,body(post("/api/orders"),Map.of("quantity",1,"itemId",item.id,"expectedPrice",28,
++                "bidId",Long.valueOf(path.substring(10)),"requestId","changed_price")),409);
++        assertEquals(2,items.selectById(item.id).stock);
++    }
++
++    @Test void expiredCannotAccept() throws Exception {
++        String path = bid();
++        jdbc.update("UPDATE trade_bid SET expires=1 WHERE item_id=?",item.id);
++        request(seller,body(patch(path),Map.of("action","ACCEPT","revision",0)),409);
++        assertEquals("EXPIRED",request(buyer,get("/api/bids"),200).at("/rows/0/state").asText());
++    }
++}
+diff --git a/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java b/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
+index 40a4867..1f556f3 100644
+--- a/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
++++ b/src/test/java/cn/campustrade/catalog/CatalogSearchTest.java
+@@ -17,7 +17,7 @@ import static org.mockito.Mockito.*;
+ 
+ class CatalogSearchTest {
+     private final ItemMapper items = mock(ItemMapper.class);
+-    private final CatalogService catalog = new CatalogService(items, null, null, null, null);
++    private final CatalogService catalog = new CatalogService(items, null, null, null, null, null);
+ 
+     @ParameterizedTest(name = "关键词长度 {0}，最低价 {1}，最高价 {2}")
+     @CsvSource({
+diff --git a/src/test/java/cn/campustrade/order/OrderListTest.java b/src/test/java/cn/campustrade/order/OrderListTest.java
+index ade4bad..0f7c8c6 100644
+--- a/src/test/java/cn/campustrade/order/OrderListTest.java
++++ b/src/test/java/cn/campustrade/order/OrderListTest.java
+@@ -17,7 +17,7 @@ import static org.mockito.Mockito.*;
+ class OrderListTest {
+     private final TradeOrderMapper orders = mock(TradeOrderMapper.class);
+     private final OrderService service = new OrderService(null, orders, null, null, null,
+-            new OrderTiming(30, 30000), null, null, mock(GraduationService.class));
++            new OrderTiming(30, 30000), null, null, mock(GraduationService.class), null, null, null);
+ 
+     @ParameterizedTest(name = "用户 {0}，查看卖单 {1}")
+     @CsvSource({"42, false, buyer_id", "42, true, seller_id", ", false, "})
+diff --git a/web/package-lock.json b/web/package-lock.json
+index 2dd2eb8..d2be49c 100644
+--- a/web/package-lock.json
++++ b/web/package-lock.json
+@@ -8,10 +8,13 @@
+       "name": "campustrade-web",
+       "version": "1.0.0",
+       "dependencies": {
++        "jsqr": "1.4.0",
+         "lucide-vue-next": "0.562.0",
++        "qrcode": "1.5.4",
+         "vue": "3.5.27"
+       },
+       "devDependencies": {
++        "@types/qrcode": "1.5.5",
+         "@vitejs/plugin-vue": "^5.2.4",
+         "typescript": "~5.9.3",
+         "vite": "^6.4.1",
+@@ -922,6 +925,26 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/@types/node": {
++      "version": "26.6.12",
++      "resolved": "https://registry.npmjs.org/@types/node/-/node-26.6.12.tgz",
++      "integrity": "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "undici-types": "~8.9.0"
++      }
++    },
++    "node_modules/@types/qrcode": {
++      "version": "1.5.5",
++      "resolved": "https://registry.npmjs.org/@types/qrcode/-/qrcode-1.5.5.tgz",
++      "integrity": "sha512-CdfBi/e3Qk+3Z/fXYShipBT13OJ2fDO2Q2w5CIP5anLTLIndQG9z6P1cnm+8zCWSpm5dnxMFd/uREtb0EXuQzg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@types/node": "*"
++      }
++    },
+     "node_modules/@vitejs/plugin-vue": {
+       "version": "5.2.4",
+       "resolved": "https://registry.npmjs.org/@vitejs/plugin-vue/-/plugin-vue-5.2.4.tgz",
+@@ -1118,12 +1141,95 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/ansi-regex": {
++      "version": "5.0.1",
++      "resolved": "https://registry.npmjs.org/ansi-regex/-/ansi-regex-5.0.1.tgz",
++      "integrity": "sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/ansi-styles": {
++      "version": "4.3.0",
++      "resolved": "https://registry.npmjs.org/ansi-styles/-/ansi-styles-4.3.0.tgz",
++      "integrity": "sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==",
++      "license": "MIT",
++      "dependencies": {
++        "color-convert": "^2.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      },
++      "funding": {
++        "url": "https://github.com/chalk/ansi-styles?sponsor=1"
++      }
++    },
++    "node_modules/camelcase": {
++      "version": "5.3.1",
++      "resolved": "https://registry.npmjs.org/camelcase/-/camelcase-5.3.1.tgz",
++      "integrity": "sha512-L28STB170nwWS63UjtlEOE3dldQApaJXZkOI1uMFfzf3rRuPegHaHesyee+YxQ+W6SvRDQV6UrdOdRiR153wJg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/cliui": {
++      "version": "6.0.0",
++      "resolved": "https://registry.npmjs.org/cliui/-/cliui-6.0.0.tgz",
++      "integrity": "sha512-t6wbgtoCXvAzst7QgXxJYqPt0usEfbgQdftEPbLL/cvv6HPE5VgvqCuAIDR0NgU52ds6rFwqrgakNLrHEjCbrQ==",
++      "license": "ISC",
++      "dependencies": {
++        "string-width": "^4.2.0",
++        "strip-ansi": "^6.0.0",
++        "wrap-ansi": "^6.2.0"
++      }
++    },
++    "node_modules/color-convert": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/color-convert/-/color-convert-2.0.1.tgz",
++      "integrity": "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ==",
++      "license": "MIT",
++      "dependencies": {
++        "color-name": "~1.1.4"
++      },
++      "engines": {
++        "node": ">=7.0.0"
++      }
++    },
++    "node_modules/color-name": {
++      "version": "1.1.4",
++      "resolved": "https://registry.npmjs.org/color-name/-/color-name-1.1.4.tgz",
++      "integrity": "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==",
++      "license": "MIT"
++    },
+     "node_modules/csstype": {
+       "version": "3.2.4",
+       "resolved": "https://registry.npmjs.org/csstype/-/csstype-3.2.4.tgz",
+       "integrity": "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==",
+       "license": "MIT"
+     },
++    "node_modules/decamelize": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/decamelize/-/decamelize-1.2.0.tgz",
++      "integrity": "sha512-z2S+W9X73hAUUki+N+9Za2lBlun89zigOyGrsax+KUQ6wKW4ZoWpEYBkGhQjwAjjDCkWxhY0VKEhk8wzY7F5cA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/dijkstrajs": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmjs.org/dijkstrajs/-/dijkstrajs-1.0.3.tgz",
++      "integrity": "sha512-qiSlmBq9+BCdCA/L46dw8Uy93mloxsPSbwnm5yrKn2vMPiy8KyAskTF6zuV/j5BMsmOGZDPs7KjU+mjb670kfA==",
++      "license": "MIT"
++    },
++    "node_modules/emoji-regex": {
++      "version": "8.0.0",
++      "resolved": "https://registry.npmjs.org/emoji-regex/-/emoji-regex-8.0.0.tgz",
++      "integrity": "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==",
++      "license": "MIT"
++    },
+     "node_modules/entities": {
+       "version": "7.0.1",
+       "resolved": "https://registry.npmjs.org/entities/-/entities-7.0.1.tgz",
+@@ -1202,6 +1308,19 @@
+         }
+       }
+     },
++    "node_modules/find-up": {
++      "version": "4.1.0",
++      "resolved": "https://registry.npmjs.org/find-up/-/find-up-4.1.0.tgz",
++      "integrity": "sha512-PpOwAdQ/YlXQ2vj8a3h8IipDuYRi3wceVQQGYWxNINccq40Anw7BlsEXCMbt1Zt+OLA6Fq9suIpIWD0OsnISlw==",
++      "license": "MIT",
++      "dependencies": {
++        "locate-path": "^5.0.0",
++        "path-exists": "^4.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/fsevents": {
+       "version": "2.3.3",
+       "resolved": "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz",
+@@ -1217,6 +1336,42 @@
+         "node": "^8.16.0 || ^10.6.0 || >=11.0.0"
+       }
+     },
++    "node_modules/get-caller-file": {
++      "version": "2.0.5",
++      "resolved": "https://registry.npmjs.org/get-caller-file/-/get-caller-file-2.0.5.tgz",
++      "integrity": "sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==",
++      "license": "ISC",
++      "engines": {
++        "node": "6.* || 8.* || >= 10.*"
++      }
++    },
++    "node_modules/is-fullwidth-code-point": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmjs.org/is-fullwidth-code-point/-/is-fullwidth-code-point-3.0.0.tgz",
++      "integrity": "sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/jsqr": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/jsqr/-/jsqr-1.4.0.tgz",
++      "integrity": "sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==",
++      "license": "Apache-2.0"
++    },
++    "node_modules/locate-path": {
++      "version": "5.0.0",
++      "resolved": "https://registry.npmjs.org/locate-path/-/locate-path-5.0.0.tgz",
++      "integrity": "sha512-t7hw9pI+WvuwNJXwk5zVHpyhIqzg2qTlklJOf0mVxGSbe3Fp2VieZcduNYjaLDoy6p9uGpQEGWG87WpMKlNq8g==",
++      "license": "MIT",
++      "dependencies": {
++        "p-locate": "^4.1.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/lucide-vue-next": {
+       "version": "0.562.0",
+       "resolved": "https://registry.npmjs.org/lucide-vue-next/-/lucide-vue-next-0.562.0.tgz",
+@@ -1261,6 +1416,42 @@
+         "node": "^10 || ^12 || ^13.7 || ^14 || >=15.0.1"
+       }
+     },
++    "node_modules/p-limit": {
++      "version": "2.3.0",
++      "resolved": "https://registry.npmjs.org/p-limit/-/p-limit-2.3.0.tgz",
++      "integrity": "sha512-//88mFWSJx8lxCzwdAABTJL2MyWB12+eIY7MDL2SqLmAkeKU9qxRvWuSyTjm3FUmpBEMuFfckAIqEaVGUDxb6w==",
++      "license": "MIT",
++      "dependencies": {
++        "p-try": "^2.0.0"
++      },
++      "engines": {
++        "node": ">=6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/p-locate": {
++      "version": "4.1.0",
++      "resolved": "https://registry.npmjs.org/p-locate/-/p-locate-4.1.0.tgz",
++      "integrity": "sha512-R79ZZ/0wAxKGu3oYMlz8jy/kbhsNrS7SKZ7PxEHBgJ5+F2mtFW2fK2cOtBh1cHYkQsbzFV7I+EoRKe6Yt0oK7A==",
++      "license": "MIT",
++      "dependencies": {
++        "p-limit": "^2.2.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/p-try": {
++      "version": "2.2.0",
++      "resolved": "https://registry.npmjs.org/p-try/-/p-try-2.2.0.tgz",
++      "integrity": "sha512-R4nPAVTAU0B9D35/Gk3uJf/7XYbQcyohSKdvAxIRSNghFl4e71hVoGnBNQz9cWaXxO2I10KTC+3jMdvvoKw6dQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
+     "node_modules/path-browserify": {
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/path-browserify/-/path-browserify-1.0.1.tgz",
+@@ -1268,6 +1459,15 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/path-exists": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/path-exists/-/path-exists-4.0.0.tgz",
++      "integrity": "sha512-ak9Qy5Q7jYb2Wwcey5Fpvg2KoAc/ZIhLSLOSBmRmygPsGwkVVt0fZa0qrtMz+m6tJTAHfZQ8FnmB4MG4LWy7/w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -1287,6 +1487,15 @@
+         "url": "https://github.com/sponsors/jonschlinkert"
+       }
+     },
++    "node_modules/pngjs": {
++      "version": "5.0.0",
++      "resolved": "https://registry.npmjs.org/pngjs/-/pngjs-5.0.0.tgz",
++      "integrity": "sha512-40QW5YalBNfQo5yRYmiw7Yz6TKKVr3h6970B2YE+3fQpsWcrbj1PzJgxeJ19DRQjhMbKPIuMY8rFaXc8moolVw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10.13.0"
++      }
++    },
+     "node_modules/postcss": {
+       "version": "8.5.35",
+       "resolved": "https://registry.npmjs.org/postcss/-/postcss-8.5.35.tgz",
+@@ -1315,6 +1524,38 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/qrcode": {
++      "version": "1.5.4",
++      "resolved": "https://registry.npmjs.org/qrcode/-/qrcode-1.5.4.tgz",
++      "integrity": "sha512-1ca71Zgiu6ORjHqFBDpnSMTR2ReToX4l1Au1VFLyVeBTFavzQnv5JxMFr3ukHVKpSrSA2MCk0lNJSykjUfz7Zg==",
++      "license": "MIT",
++      "dependencies": {
++        "dijkstrajs": "^1.0.1",
++        "pngjs": "^5.0.0",
++        "yargs": "^15.3.1"
++      },
++      "bin": {
++        "qrcode": "bin/qrcode"
++      },
++      "engines": {
++        "node": ">=10.13.0"
++      }
++    },
++    "node_modules/require-directory": {
++      "version": "2.1.1",
++      "resolved": "https://registry.npmjs.org/require-directory/-/require-directory-2.1.1.tgz",
++      "integrity": "sha512-fGxEI7+wsG9xrvdjsrlmL22OMTTiHRwAMroiEeMgq8gzoLC/PQr7RsRDSTLUg/bZAZtF+TVIkHc6/4RIKrui+Q==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/require-main-filename": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/require-main-filename/-/require-main-filename-2.0.0.tgz",
++      "integrity": "sha512-NKN5kMDylKuldxYLSUfrbo5Tuzh4hd+2E8NPPX02mZtn1VuREQToYe/ZdlJy+J3uCpfaiGF05e7B8W0iXbQHmg==",
++      "license": "ISC"
++    },
+     "node_modules/rollup": {
+       "version": "4.71.1",
+       "resolved": "https://registry.npmjs.org/rollup/-/rollup-4.71.1.tgz",
+@@ -1361,6 +1602,12 @@
+         "fsevents": "~2.3.2"
+       }
+     },
++    "node_modules/set-blocking": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/set-blocking/-/set-blocking-2.0.0.tgz",
++      "integrity": "sha512-KiKBS8AnWGEyLzofFfmvKwpdPzqiy16LvQfK3yv/fVH7Bj13/wl3JSR1J+rfgRE9q7xUJK4qvgS8raSOeLUehw==",
++      "license": "ISC"
++    },
+     "node_modules/source-map-js": {
+       "version": "1.3.0",
+       "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz",
+@@ -1370,6 +1617,32 @@
+         "node": ">=6.0.0"
+       }
+     },
++    "node_modules/string-width": {
++      "version": "4.2.3",
++      "resolved": "https://registry.npmjs.org/string-width/-/string-width-4.2.3.tgz",
++      "integrity": "sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==",
++      "license": "MIT",
++      "dependencies": {
++        "emoji-regex": "^8.0.0",
++        "is-fullwidth-code-point": "^3.0.0",
++        "strip-ansi": "^6.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/strip-ansi": {
++      "version": "6.0.1",
++      "resolved": "https://registry.npmjs.org/strip-ansi/-/strip-ansi-6.0.1.tgz",
++      "integrity": "sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==",
++      "license": "MIT",
++      "dependencies": {
++        "ansi-regex": "^5.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/tinyglobby": {
+       "version": "0.2.17",
+       "resolved": "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz",
+@@ -1401,6 +1674,13 @@
+         "node": ">=14.17"
+       }
+     },
++    "node_modules/undici-types": {
++      "version": "8.9.0",
++      "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz",
++      "integrity": "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/vite": {
+       "version": "6.4.6",
+       "resolved": "https://registry.npmjs.org/vite/-/vite-6.4.6.tgz",
+@@ -1555,6 +1835,67 @@
+       "peerDependencies": {
+         "typescript": ">=5.0.0"
+       }
++    },
++    "node_modules/which-module": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/which-module/-/which-module-2.0.1.tgz",
++      "integrity": "sha512-iBdZ57RDvnOR9AGBhML2vFZf7h8vmBjhoaZqODJBFWHVtKkDmKuHai3cx5PgVMrX5YDNp27AofYbAwctSS+vhQ==",
++      "license": "ISC"
++    },
++    "node_modules/wrap-ansi": {
++      "version": "6.2.0",
++      "resolved": "https://registry.npmjs.org/wrap-ansi/-/wrap-ansi-6.2.0.tgz",
++      "integrity": "sha512-r6lPcBGxZXlIcymEu7InxDMhdW0KDxpLgoFLcguasxCaJ/SOIZwINatK9KY/tf+ZrlywOKU0UDj3ATXUBfxJXA==",
++      "license": "MIT",
++      "dependencies": {
++        "ansi-styles": "^4.0.0",
++        "string-width": "^4.1.0",
++        "strip-ansi": "^6.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/y18n": {
++      "version": "4.0.3",
++      "resolved": "https://registry.npmjs.org/y18n/-/y18n-4.0.3.tgz",
++      "integrity": "sha512-JKhqTOwSrqNA1NY5lSztJ1GrBiUodLMmIZuLiDaMRJ+itFd+ABVE8XBjOvIWL+rSqNDC74LCSFmlb/U4UZ4hJQ==",
++      "license": "ISC"
++    },
++    "node_modules/yargs": {
++      "version": "15.4.1",
++      "resolved": "https://registry.npmjs.org/yargs/-/yargs-15.4.1.tgz",
++      "integrity": "sha512-aePbxDmcYW++PaqBsJ+HYUFwCdv4LVvdnhBy78E57PIor8/OVvhMrADFFEDh8DHDFRv/O9i3lPhsENjO7QX0+A==",
++      "license": "MIT",
++      "dependencies": {
++        "cliui": "^6.0.0",
++        "decamelize": "^1.2.0",
++        "find-up": "^4.1.0",
++        "get-caller-file": "^2.0.1",
++        "require-directory": "^2.1.1",
++        "require-main-filename": "^2.0.0",
++        "set-blocking": "^2.0.0",
++        "string-width": "^4.2.0",
++        "which-module": "^2.0.0",
++        "y18n": "^4.0.0",
++        "yargs-parser": "^18.1.2"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/yargs-parser": {
++      "version": "18.1.3",
++      "resolved": "https://registry.npmjs.org/yargs-parser/-/yargs-parser-18.1.3.tgz",
++      "integrity": "sha512-o50j0JeToy/4K6OZcaQmW6lyXXKhq7csREXcDwk2omFPJEwUNOVtJKvmDr9EI1fAJZUyZcRF7kxGBWmRXudrCQ==",
++      "license": "ISC",
++      "dependencies": {
++        "camelcase": "^5.0.0",
++        "decamelize": "^1.2.0"
++      },
++      "engines": {
++        "node": ">=6"
++      }
+     }
+   }
+ }
+diff --git a/web/package.json b/web/package.json
+index 895d180..9336301 100644
+--- a/web/package.json
++++ b/web/package.json
+@@ -8,13 +8,16 @@
+     "build": "vue-tsc --noEmit && vite build"
+   },
+   "dependencies": {
+-    "vue": "3.5.27",
+-    "lucide-vue-next": "0.562.0"
++    "jsqr": "1.4.0",
++    "lucide-vue-next": "0.562.0",
++    "qrcode": "1.5.4",
++    "vue": "3.5.27"
+   },
+   "devDependencies": {
+-    "vite": "^6.4.1",
++    "@types/qrcode": "1.5.5",
++    "@vitejs/plugin-vue": "^5.2.4",
+     "typescript": "~5.9.3",
+-    "vue-tsc": "^3.2.4",
+-    "@vitejs/plugin-vue": "^5.2.4"
++    "vite": "^6.4.1",
++    "vue-tsc": "^3.2.4"
+   }
+ }
+diff --git a/web/src/App.vue b/web/src/App.vue
+index a539ad3..d278a70 100644
+--- a/web/src/App.vue
++++ b/web/src/App.vue
+@@ -17,6 +17,7 @@ import { api, user, toast, message, clearSession, type Account } from './api'
+ import Enrollment from './Enrollment.vue'
+ import HelpDesk from './HelpDesk.vue'
+ import Modal from './Modal.vue'
++import { campuses } from './api'
+ import Market from './Market.vue'
+ import Editor from './Editor.vue'
+ import Board from './Board.vue'
+@@ -61,7 +62,13 @@ const busy = ref(false)
+ const credentials = reactive({ username: '', password: '', nickname: '', campus: '' })
+ let timer: number
+ 
++const initialItem = ref<number>()
++function visitItem(id: number) {
++  go('market')
++  initialItem.value = id
++}
+ function go(target: string) {
++  initialItem.value = undefined
+   message.value = ''
+   modal.value = ''
+   if (!user.value && target !== 'market') return openAccount()
+@@ -231,6 +238,7 @@ onUnmounted(() => clearInterval(timer))
+       v-if="view === 'market' || view === 'mine' || view === 'favorites'"
+       :key="revision"
+       :mode="view"
++      :initial-item="initialItem"
+       :expire-minutes="config?.expireMinutes"
+       :q="submitted"
+       @go="go"
+@@ -256,6 +264,7 @@ onUnmounted(() => clearInterval(timer))
+       :key="view"
+       :refresh="revision"
+       :view="view"
++      @item="visitItem"
+       @changed="refreshCount"
+       @chat="chat"
+       @wallet="go('wallet')"
+@@ -307,7 +316,15 @@ onUnmounted(() => clearInterval(timer))
+       </template>
+       <template v-if="modal !== 'login'">
+         <label>昵称<input v-model.trim="credentials.nickname" maxlength="32" required /></label>
+-        <label>学校或校区<input v-model.trim="credentials.campus" maxlength="48" required /></label>
++        <label
++          >学校或校区<input
++            list="campuses"
++            placeholder="输入名称搜索或自行填写"
++            v-model.trim="credentials.campus"
++            maxlength="48"
++            required
++        /></label>
++        <datalist id="campuses"><option v-for="c in campuses" :key="c" :value="c" /></datalist>
+       </template>
+       <button class="primary" :disabled="busy">
+         {{ modal === 'profile' ? '保存修改' : modal === 'login' ? '登录' : '注册并登录' }}
+diff --git a/web/src/Bargains.vue b/web/src/Bargains.vue
+new file mode 100644
+index 0000000..3e5262c
+--- /dev/null
++++ b/web/src/Bargains.vue
+@@ -0,0 +1,150 @@
++<script setup lang="ts">
++import { onMounted, ref } from 'vue'
++import { api, date, money, toast, user, type Page } from './api'
++import Modal from './Modal.vue'
++import Pager from './Pager.vue'
++interface Bid {
++  id: number
++  itemId: number
++  title: string
++  sellerId: number
++  buyerId: number
++  amount: number
++  listPrice: number
++  state: string
++  revision: number
++  expires: number
++  orderId?: number
++}
++const emit = defineEmits<{ ordered: [] }>()
++const names: Record<string, string> = {
++  OFFER: '待卖家答复',
++  COUNTER: '待买家答复',
++  AGREED: '已谈妥',
++  USED: '已下单',
++  REJECTED: '未达成',
++  EXPIRED: '已过期',
++  WITHDRAWN: '已撤回',
++  STALE: '标价已变更',
++}
++const page = ref<Page<Bid>>()
++const busy = ref(false)
++const pending = ref<Bid>()
++const amount = ref<number>()
++const keys = new Map<number, string>()
++async function load(n = 1) {
++  page.value = await api<Page<Bid>>('/bids?page=' + n)
++}
++async function answer(b: Bid, action: string) {
++  if (busy.value) return
++  busy.value = true
++  try {
++    await api('/bids/' + b.id, 'PATCH', {
++      action,
++      revision: b.revision,
++      amount: action === 'COUNTER' ? amount.value : undefined,
++    })
++    pending.value = undefined
++    await load(page.value?.page)
++  } finally {
++    busy.value = false
++  }
++}
++async function buy(b: Bid) {
++  if (busy.value) return
++  busy.value = true
++  if (!keys.has(b.id)) keys.set(b.id, crypto.randomUUID())
++  try {
++    await api('/orders', 'POST', {
++      bidId: b.id,
++      itemId: b.itemId,
++      requestId: keys.get(b.id),
++      quantity: 1,
++      expectedPrice: b.listPrice,
++    })
++    toast('已按协议价下单，等待接单')
++    emit('ordered')
++  } finally {
++    busy.value = false
++  }
++}
++onMounted(() => load())
++</script>
++<template>
++  <div class="list" v-if="page">
++    <div class="row between">
++      <p class="muted">每次有效报价保留一天。谈妥后由买家下单，不预占库存。</p>
++      <button class="link" @click="load(page.page)">刷新议价</button>
++    </div>
++    <div class="empty" v-if="!page.total">暂无记录，去商品详情试试「我要议价」</div>
++    <div class="record" v-for="b in page.rows" :key="b.id">
++      <div class="grow">
++        <small
++          >议价 #{{ b.id }} · {{ b.buyerId === user?.id ? '我买' : '我卖' }} · 标价 ¥{{
++            money(b.listPrice)
++          }}</small
++        >
++        <h3>{{ b.title }} · ¥{{ money(b.amount) }}</h3>
++        <small v-if="['OFFER', 'COUNTER', 'AGREED'].includes(b.state)"
++          >有效至 {{ date(b.expires) }}</small
++        >
++      </div>
++      <span class="status">{{ names[b.state] }} {{ b.orderId ? '#' + b.orderId : '' }}</span>
++      <template
++        v-if="
++          (b.state === 'OFFER' && b.sellerId === user?.id) ||
++          (b.state === 'COUNTER' && b.buyerId === user?.id)
++        "
++      >
++        <button
++          class="soft"
++          v-if="b.state === 'OFFER'"
++          @click="
++            () => {
++              amount = undefined
++              pending = b
++            }
++          "
++        >
++          还价
++        </button>
++        <button class="link" :disabled="busy" @click="answer(b, 'REJECT')">拒绝</button>
++        <button class="primary" :disabled="busy" @click="answer(b, 'ACCEPT')">接受报价</button>
++      </template>
++      <button
++        v-if="b.state === 'OFFER' && b.buyerId === user?.id"
++        class="link"
++        :disabled="busy"
++        @click="answer(b, 'WITHDRAW')"
++      >
++        撤回
++      </button>
++      <button
++        v-if="b.state === 'AGREED' && b.buyerId === user?.id"
++        class="primary"
++        :disabled="busy"
++        @click="buy(b)"
++      >
++        协议价下单 · ¥{{ money(b.amount) }}
++      </button>
++    </div>
++    <Pager :page="page.page" :total="page.total" :size="page.size" @change="load" />
++  </div>
++  <Modal v-if="pending" title="卖家还价" @close="pending = undefined">
++    <form class="stack" @submit.prevent="answer(pending, 'COUNTER')">
++      <label
++        >还价金额（元）<input
++          type="number"
++          required
++          :min="(pending.amount + 0.01).toFixed(2)"
++          :max="(pending.listPrice - 0.01).toFixed(2)"
++          step="0.01"
++          v-model.number="amount"
++      /></label>
++      <small
++        >高于买家报价 ¥{{ money(pending.amount) }} 且低于标价 ¥{{ money(pending.listPrice) }}</small
++      >
++      <button class="primary" :disabled="busy">提交还价</button>
++    </form>
++  </Modal>
++</template>
+diff --git a/web/src/Board.vue b/web/src/Board.vue
+index fbbe61f..c249a56 100644
+--- a/web/src/Board.vue
++++ b/web/src/Board.vue
+@@ -12,6 +12,8 @@ import {
+   type Notice,
+   type Page,
+ } from './api'
++import Timeline from './Timeline.vue'
++import Bargains from './Bargains.vue'
+ import Market from './Market.vue'
+ import Pager from './Pager.vue'
+ import Cover from './Cover.vue'
+@@ -24,12 +26,19 @@ import Reports from './Reports.vue'
+ import SupportQueue from './SupportQueue.vue'
+ 
+ const { view, refresh } = defineProps<{ view: string; refresh: number }>()
+-const emit = defineEmits<{ changed: []; chat: [number]; wallet: [] }>()
++const emit = defineEmits<{ changed: []; chat: [number]; wallet: []; item: [number] }>()
+ const admin = view === 'admin'
+ const tabs = admin
+-  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板', '校园认证']
+-  : ['我买到的', '我卖出的']
++  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板', '校园认证', '面交超时']
++  : ['我买到的', '我卖出的', '我的议价']
+ const tab = ref(0)
++const detailId = ref<number>()
++const late = ref<{ id: number; title: string; deadline: number; verified: boolean }[]>([])
++function open(n: Notice) {
++  if (!n.seen) read(n.id)
++  if (n.orderId) detailId.value = n.orderId
++  else if (n.itemId) emit('item', n.itemId)
++}
+ const orders = ref<Order[]>([])
+ const accounts = ref<Account[]>([])
+ const notices = ref<Notice[]>([])
+@@ -39,7 +48,8 @@ const pending = ref<{ path: string; label: string; method: string }>()
+ const loading = ref(false)
+ let revision = 0
+ async function load(n = 1) {
+-  if (admin && ![0, 2].includes(tab.value)) {
++  if (admin && tab.value === 7) late.value = await api<typeof late.value>('/admin/overdue')
++  if ((admin && ![0, 2].includes(tab.value)) || (!admin && tab.value === 2)) {
+     revision++
+     return
+   }
+@@ -115,7 +125,33 @@ onMounted(() => load())
+   <div v-else class="section row between">
+     <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>
+   </div>
+-  <Market v-if="admin && tab === 1" :key="refresh" mode="admin" />
++  <Timeline v-if="detailId" :id="detailId" @close="detailId = undefined" @changed="refreshOrders" />
++  <Bargains
++    v-if="!admin && tab === 2"
++    :key="refresh"
++    @ordered="
++      () => {
++        tab = 0
++        refreshOrders()
++      }
++    "
++  />
++  <div class="list" v-else-if="admin && tab === 7">
++    <p class="muted">仅提醒，不自动退款。核实实际交接后再处理。按到期时间展示前 100 单。</p>
++    <div class="empty" v-if="!late.length">暂无超时面交</div>
++    <div class="record" v-for="row in late" :key="row.id">
++      <strong class="grow">#{{ row.id }} · {{ row.title }}</strong>
++      <small>{{ date(row.deadline) }} · {{ row.verified ? '已核验' : '未核验' }}</small>
++      <button class="link" @click="detailId = row.id">查看进度</button>
++      <button
++        class="soft"
++        @click="ask('/admin/orders/' + row.id + '/cancel', '经核实后取消订单并退回模拟款')"
++      >
++        取消异常单
++      </button>
++    </div>
++  </div>
++  <Market v-else-if="admin && tab === 1" :key="refresh" mode="admin" />
+   <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
+   <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
+   <Insights v-else-if="admin && tab === 5" :key="refresh" />
+@@ -128,7 +164,10 @@ onMounted(() => load())
+       <div class="record" v-for="n in notices" :key="n.id">
+         <Bell :class="{ current: !n.seen }" />
+         <div class="grow">
+-          <h3>{{ n.body }}</h3>
++          <button class="notice-target" v-if="n.orderId || n.itemId" @click="open(n)">
++            {{ n.body }} <span class="current">{{ n.orderId ? '查看订单' : '查看商品' }} ↗</span>
++          </button>
++          <h3 v-else>{{ n.body }}</h3>
+           <small>{{ date(n.createdAt) }}</small>
+         </div>
+         <button v-if="!n.seen" class="link" @click="read(n.id)">标为已读</button
+@@ -183,6 +222,9 @@ onMounted(() => load())
+           >
+         </div>
+         <span class="status">{{ states[o.status] }}</span>
++        <button class="link" @click="detailId = o.id">
++          {{ o.status === 'ACCEPTED' && !admin ? '面交与取货码' : '订单时间线' }}
++        </button>
+         <div class="row order-actions" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
+           <button v-if="!admin" class="link" @click="contact(o.id)">联系对方</button>
+           <button
+@@ -242,6 +284,18 @@ onMounted(() => load())
+ </template>
+ 
+ <style scoped>
++.notice-target {
++  display: block;
++  text-align: left;
++  line-height: 1.65;
++  padding: 0;
++  font-weight: 600;
++  white-space: normal;
++  overflow-wrap: anywhere;
++}
++.tabs {
++  flex-wrap: wrap;
++}
+ @media (max-width: 640px) {
+   .admin-tabs {
+     display: grid;
+diff --git a/web/src/ChatPanel.vue b/web/src/ChatPanel.vue
+index 54ee3c5..cfa04fd 100644
+--- a/web/src/ChatPanel.vue
++++ b/web/src/ChatPanel.vue
+@@ -5,7 +5,10 @@ import { api, date, user, type Page } from './api'
+ import Cover from './Cover.vue'
+ import Pager from './Pager.vue'
+ 
++import Timeline from './Timeline.vue'
++const order = ref<number>()
+ interface Room {
++  contextOrder: number
+   id: number
+   title: string
+   cover: string
+@@ -128,6 +131,7 @@ list()
+ </script>
+ 
+ <template>
++  <Timeline v-if="order" :id="order" @close="order = undefined" />
+   <div class="conversations" :class="{ chosen: selected }">
+     <aside>
+       <div v-if="!rooms?.total" class="empty">
+@@ -163,6 +167,9 @@ list()
+         <div class="grow">
+           <h3>{{ room?.peer }}</h3>
+           <small>{{ room?.title }}</small>
++          <button class="link" v-if="room?.contextOrder" @click="order = room.contextOrder">
++            整包明细 #{{ room.contextOrder }}
++          </button>
+         </div>
+         <small>{{ online ? '已连接' : '重连中' }}</small>
+       </div>
+diff --git a/web/src/Enrollment.vue b/web/src/Enrollment.vue
+index 23b7d8e..c0ae7ba 100644
+--- a/web/src/Enrollment.vue
++++ b/web/src/Enrollment.vue
+@@ -1,4 +1,5 @@
+ <script setup lang="ts">
++import { schools } from './api'
+ import { ref, onMounted } from 'vue'
+ import { api, user, date, toast, type Page } from './api'
+ import Pager from './Pager.vue'
+@@ -139,9 +140,11 @@ onMounted(() => load())
+             required
+             minlength="2"
+             maxlength="48"
++            list="schools"
+             v-model.trim="school"
+             placeholder="例如 星河大学"
+         /></label>
++        <datalist id="schools"><option v-for="s in schools" :key="s" :value="s" /></datalist>
+         <button class="primary" :disabled="busy">提交校园认证</button>
+       </form>
+     </div>
+diff --git a/web/src/Market.vue b/web/src/Market.vue
+index a026599..b9f072a 100644
+--- a/web/src/Market.vue
++++ b/web/src/Market.vue
+@@ -39,6 +39,7 @@ import {
+   type Item,
+   type Page,
+ } from './api'
++import Showcase from './Showcase.vue'
+ import Community from './Community.vue'
+ import Graduation from './Graduation.vue'
+ import Offers from './Offers.vue'
+@@ -52,9 +53,10 @@ import Reputation from './Reputation.vue'
+ 
+ const {
+   mode,
++  initialItem,
+   q = '',
+   expireMinutes,
+-} = defineProps<{ mode: string; q?: string; expireMinutes?: number }>()
++} = defineProps<{ initialItem?: number; mode: string; q?: string; expireMinutes?: number }>()
+ const emit = defineEmits<{ go: [string]; chat: [number]; login: []; changed: [] }>()
+ const icons = [LayoutGrid, MonitorSmartphone, BookOpen, Coffee, Volleyball, Bike, Boxes]
+ const tabs = { '': '全部', ...categories }
+@@ -94,6 +96,7 @@ const feeds = {
+   wants: ['求购广场', Megaphone],
+   following: ['关注动态', UsersRound],
+   graduation: ['毕业季', GraduationCap],
++  soldOut: ['售罄候补', PackageOpen],
+ } as const
+ const feed = ref<keyof typeof feeds>('market')
+ const seller = ref<Seller>()
+@@ -107,6 +110,7 @@ async function follow() {
+       '/community/follows/' + profile.id,
+       profile.following ? 'DELETE' : 'PUT',
+     )
++    profile.followers += profile.following ? 1 : -1
+     toast(profile.following ? '已关注，上新时会收到通知' : '已取消关注')
+   } finally {
+     following.value = false
+@@ -118,7 +122,11 @@ const community = computed(() =>
+     : undefined,
+ )
+ const standalone = computed(
+-  () => Boolean(community.value) || feed.value === 'graduation' || feed.value === 'deals',
++  () =>
++    feed.value === 'soldOut' ||
++    Boolean(community.value) ||
++    feed.value === 'graduation' ||
++    feed.value === 'deals',
+ )
+ function ordered() {
+   emit('changed')
+@@ -235,12 +243,13 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
+     browsing || typeof row === 'number' || 'itemId' in row ? await api<Item>('/items/' + id) : row
+   if (version !== detailSeq) return
+   const personalized = browsing && user.value && user.value.id !== item.sellerId
+-  const [favorite, promos, profile] = await Promise.all([
++  const [favorite, promos, profile, position] = await Promise.all([
+     user.value && browsing ? api<boolean>('/favorites/' + id) : false,
+     personalized ? api<Page<Offer>>('/promotions?itemId=' + id) : undefined,
+     personalized
+       ? api<Seller>('/community/sellers/' + item.sellerId).catch(() => undefined)
+       : undefined,
++    personalized ? api<number>('/waiting/' + id) : 0,
+     // 足迹写入失败不阻塞看商品。等待响应可避免立即切到足迹页时读到旧列表。
+     personalized ? api('/me/history/' + id, 'PUT').catch(() => undefined) : undefined,
+   ])
+@@ -253,6 +262,8 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
+   if (preferred && !chosen.value && personalized) {
+     toast('此优惠当前不可用，未选中优惠，请确认价格')
+   }
++  place.value = position
++  bidAmount.value = undefined
+   seller.value = profile
+   saved.value = favorite
+   detail.value = item
+@@ -320,7 +331,35 @@ async function change(row: Item) {
+   await load(page.value.page)
+   toast(active ? '商品已上架' : '商品已下架')
+ }
+-onMounted(() => load())
++const place = ref(0)
++const bidAmount = ref<number>()
++async function join() {
++  if (!detail.value || busy.value) return
++  const item = detail.value.id
++  busy.value = true
++  try {
++    const next = await api<number>('/waiting/' + item + '?join=' + !place.value, 'PUT')
++    if (detail.value?.id === item) place.value = next
++    toast(next ? '已加入候补，到货后站内通知' : '已退出候补')
++  } finally {
++    busy.value = false
++  }
++}
++async function offerPrice() {
++  if (!detail.value || busy.value) return
++  busy.value = true
++  try {
++    await api('/bids', 'POST', { itemId: detail.value.id, amount: bidAmount.value })
++    extra.value = ''
++    toast('报价已发送，请到订单 → 我的议价查看')
++  } finally {
++    busy.value = false
++  }
++}
++onMounted(() => {
++  load()
++  if (initialItem) inspect(initialItem)
++})
+ </script>
+ <template>
+   <div v-if="mode === 'market' && !q" class="feeds" aria-label="市集频道">
+@@ -347,6 +386,7 @@ onMounted(() => load())
+   <p class="section muted" v-if="feed === 'recommendations'">
+     参考你近 30 天浏览的品类、收藏和已完成订单。暂无偏好时，优先展示热门商品。
+   </p>
++  <Showcase v-if="feed === 'soldOut'" @inspect="inspect" />
+   <Community v-if="community" :key="community" :mode="community" @inspect="inspect" />
+   <Graduation v-if="feed === 'graduation'" @ordered="ordered" @inspect="inspect" />
+   <Offers v-if="feed === 'deals'" @show="(o) => inspect(o, o.id)" />
+@@ -532,6 +572,7 @@ onMounted(() => load())
+         </button>
+       </div>
+       <div v-if="browsing && user && user.id !== detail.sellerId" class="row between">
++        <button class="link" v-if="seller" @click="extra = 'profile'">卖家主页</button>
+         <button class="link" @click="extra = 'credit'">查看卖家信用</button>
+         <button
+           class="link red"
+@@ -556,6 +597,19 @@ onMounted(() => load())
+         </button>
+         <button class="soft grow" @click="contact(detail.id)"><MessageCircle />私聊卖家</button>
+       </div>
++      <div class="row between" v-if="seller && (!detail.stock || place)">
++        <small>{{ place ? '候补第 ' + place + ' 位' : '到货按顺序通知，不预留库存' }}</small>
++        <button class="soft" :disabled="busy" @click="join">
++          {{ place ? '退出候补' : '加入候补' }}
++        </button>
++      </div>
++      <button
++        v-if="seller && detail.stock && detail.price > 0.01"
++        class="soft"
++        @click="extra = 'bid'"
++      >
++        我要议价
++      </button>
+       <template v-if="browsing && user?.id !== detail.sellerId && detail.stock">
+         <form @submit.prevent="checkout" class="stack">
+           <div class="stack savings" v-if="offers.length">
+@@ -625,10 +679,50 @@ onMounted(() => load())
+ 
+   <Modal
+     v-if="detail && extra"
+-    :title="extra === 'credit' ? '卖家信用' : '举报商品'"
++    :title="
++      extra === 'bid'
++        ? '单件议价'
++        : extra === 'profile'
++          ? '卖家主页'
++          : extra === 'credit'
++            ? '卖家信用'
++            : '举报商品'
++    "
+     @close="extra = ''"
+   >
+     <Reputation v-if="extra === 'credit'" :id="detail.sellerId" />
++    <div v-else-if="extra === 'profile' && seller" class="stack">
++      <div class="row between">
++        <strong>{{ seller.nickname }} · {{ seller.followers }} 人关注</strong>
++        <button class="link" :disabled="following" @click="follow">
++          {{ seller.following ? '取消关注' : '关注卖家' }}
++        </button>
++      </div>
++      <Showcase
++        :seller="seller.id"
++        @inspect="
++          (id) => {
++            extra = ''
++            inspect(id)
++          }
++        "
++      />
++      <Reputation :id="seller.id" />
++    </div>
++    <form v-else-if="extra === 'bid'" class="stack" @submit.prevent="offerPrice">
++      <strong>{{ detail.title }} · 标价 ¥{{ money(detail.price) }}</strong>
++      <label
++        >我的报价（元）<input
++          type="number"
++          required
++          min="0.01"
++          :max="(detail.price - 0.01).toFixed(2)"
++          step="0.01"
++          v-model.number="bidAmount"
++      /></label>
++      <small>24 小时内有效，限一件，不锁库存，不能叠加优惠。进度在订单 → 我的议价。</small>
++      <button class="primary" :disabled="busy">发送报价</button>
++    </form>
+     <form v-else class="stack" @submit.prevent="report">
+       <strong>{{ detail.title }} · #{{ detail.id }}</strong>
+       <label
+@@ -649,7 +743,7 @@ onMounted(() => load())
+ <style scoped>
+ .feeds {
+   display: grid;
+-  grid-template-columns: repeat(8, minmax(0, 1fr));
++  grid-template-columns: repeat(9, minmax(0, 1fr));
+   gap: 6px;
+   margin: 22px 0;
+   padding: 5px;
+@@ -681,7 +775,7 @@ onMounted(() => load())
+ }
+ @media (max-width: 980px) {
+   .feeds {
+-    grid-template-columns: repeat(4, minmax(0, 1fr));
++    grid-template-columns: repeat(3, minmax(0, 1fr));
+   }
+ }
+ @media (max-width: 620px) {
+diff --git a/web/src/Showcase.vue b/web/src/Showcase.vue
+new file mode 100644
+index 0000000..0cc3bbb
+--- /dev/null
++++ b/web/src/Showcase.vue
+@@ -0,0 +1,32 @@
++<script setup lang="ts">
++import { ref, onMounted } from 'vue'
++import { api, money, type Page, type Item } from './api'
++import Cover from './Cover.vue'
++import Pager from './Pager.vue'
++const { seller } = defineProps<{ seller?: number }>()
++defineEmits<{ inspect: [number] }>()
++const page = ref<Page<Item>>()
++async function load(n = 1) {
++  page.value = await api<Page<Item>>('/showcase?page=' + n + (seller ? '&seller=' + seller : ''))
++}
++onMounted(() => load())
++</script>
++<template>
++  <section v-if="page" class="stack">
++    <h3>{{ seller ? '在售商品' : '售罄候补' }} · {{ page.total }}</h3>
++    <p class="muted" v-if="!seller">
++      点开商品加入候补。取消订单或补货时按顺序提醒，收到通知后仍需下单。
++    </p>
++    <p v-if="!page.total" class="muted">这里暂时没有商品</p>
++    <button
++      class="record"
++      v-for="item in page.rows"
++      :key="item.id"
++      @click="$emit('inspect', item.id)"
++    >
++      <Cover class="thumb" :cover="item.cover" /><strong class="grow">{{ item.title }}</strong>
++      <span class="current">¥{{ money(item.price) }} · {{ seller ? '查看商品' : '查看候补' }}</span>
++    </button>
++    <Pager :total="page.total" :page="page.page" :size="page.size" @change="load" />
++  </section>
++</template>
+diff --git a/web/src/Timeline.vue b/web/src/Timeline.vue
+new file mode 100644
+index 0000000..ec6eb9d
+--- /dev/null
++++ b/web/src/Timeline.vue
+@@ -0,0 +1,227 @@
++<script setup lang="ts">
++import { onMounted, ref, computed } from 'vue'
++import { api, date, money, states, toast, user, type Order } from './api'
++import Modal from './Modal.vue'
++import SupportDialog from './SupportDialog.vue'
++interface Detail {
++  order: Order
++  events: { at: number; text: string }[]
++  progress?: {
++    deadline: number
++    applicant?: number
++    revision: number
++    verified: boolean
++    validity?: number
++  }
++}
++const { id } = defineProps<{ id: number }>()
++const emit = defineEmits<{ changed: []; close: [] }>()
++const path = '/orders/' + id
++const data = ref<Detail>()
++const progress = computed(() => data.value?.progress)
++const order = computed(() => data.value?.order)
++const buyer = computed(() => !!user.value && user.value.id === order.value?.buyerId)
++const participant = computed(() => buyer.value || user.value?.id === order.value?.sellerId)
++const busy = ref(false)
++const support = ref(false)
++const digits = ref('')
++const code = ref<{ digits: string; until: number }>()
++const image = ref('')
++async function load() {
++  data.value = await api<Detail>(path)
++}
++async function act(action: string) {
++  if (busy.value) return
++  busy.value = true
++  try {
++    if (action === 'issue') {
++      image.value = ''
++      code.value = await api(path + '/pickup', 'POST')
++      const qr = await import('qrcode')
++      image.value = await qr.toDataURL('CT:' + id + ':' + code.value!.digits, { width: 208 })
++      return
++    }
++    if (action === 'verify') {
++      const ok = await api<boolean>(path + '/pickup', 'PUT', { digits: digits.value })
++      digits.value = ''
++      if (!ok) return toast('取货码不正确，错误五次后需要重新生成')
++      toast('核验通过，等待买家确认收货')
++    } else {
++      await api(path + '/extension', 'PATCH', { action, revision: progress.value?.revision })
++    }
++    await load()
++    emit('changed')
++  } finally {
++    busy.value = false
++  }
++}
++// 在浏览器本地识别图片，只提交用户确认过的八位码。
++async function scan(event: Event) {
++  const input = event.target as HTMLInputElement
++  const file = input.files?.[0]
++  input.value = ''
++  if (!file) return
++  digits.value = ''
++  if (file.size > 10000000) return toast('图片太大，请裁剪取货码后重试')
++  try {
++    const { default: decode } = await import('jsqr')
++    const bitmap = await createImageBitmap(file)
++    const canvas = document.createElement('canvas')
++    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
++    canvas.width = Math.round(bitmap.width * scale)
++    canvas.height = Math.round(bitmap.height * scale)
++    const ctx = canvas.getContext('2d')!
++    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
++    bitmap.close()
++    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
++    const parts = decode(pixels.data, pixels.width, pixels.height)?.data.split(':')
++    if (
++      parts?.length !== 3 ||
++      parts[0] !== 'CT' ||
++      parts[1] !== String(id) ||
++      !/^\d{8}$/.test(parts[2])
++    )
++      return toast('未识别到本单二维码，请重拍或输入数字')
++    digits.value = parts[2]
++    toast('已识别，请核对后点击核验取货码')
++  } catch {
++    toast('图片无法识别，请输入数字')
++  }
++}
++onMounted(load)
++</script>
++<template>
++  <Modal :title="'订单 #' + id + ' · 交易进度'" @close="emit('close')">
++    <div v-if="order && data" class="stack">
++      <div class="row between">
++        <strong>{{ order.title }} × {{ order.quantity }} · ¥{{ money(order.total) }}</strong
++        ><span class="status">{{ states[order.status] }}</span>
++      </div>
++      <p class="muted" v-if="order.bundleLines">
++        整包明细 · {{ order.bundleLines.map((l) => l.title + ' × 1').join('、') }}
++      </p>
++      <p>
++        面交 · {{ order.meeting?.place || order.location }}
++        {{ order.meeting ? date(order.meeting.meetAt) : '' }}
++      </p>
++      <button class="soft" v-if="order.info?.serviceState" @click="support = true">
++        查看售后详情
++      </button>
++      <div class="stack handover" v-if="progress">
++        <div class="row between">
++          <strong>面交期限</strong><span>{{ date(progress.deadline) }}</span>
++        </div>
++        <p class="current" v-if="progress.verified">卖家已核验，请买家验货后在订单列表确认收货。</p>
++        <template v-else-if="participant">
++          <button v-if="!progress.applicant" class="link" :disabled="busy" @click="act('REQUEST')">
++            申请延期一天
++          </button>
++          <small v-else-if="progress.applicant === user?.id">延期申请等待对方确认</small>
++          <div class="row" v-else>
++            <button class="soft" :disabled="busy" @click="act('APPROVE')">同意延期</button>
++            <button class="link" :disabled="busy" @click="act('DECLINE')">拒绝延期</button>
++          </div>
++          <div class="stack" v-if="buyer">
++            <small>仅在当面交接时出示。启用后须先由卖家核验，再由你确认收货。有效期 5 分钟。</small>
++            <button class="primary" :disabled="busy" @click="act('issue')">
++              {{ code || progress.validity ? '重新生成取货码' : '生成取货码' }}
++            </button>
++            <div class="code" v-if="code">
++              <img v-if="image" :src="image" alt="面交取货二维码" /><strong>{{
++                code.digits
++              }}</strong
++              ><small>有效至 {{ date(code.until) }}</small>
++            </div>
++          </div>
++          <form class="stack" v-else @submit.prevent="act('verify')">
++            <label
++              >拍照或选择取货码图片<input
++                type="file"
++                accept="image/*"
++                capture="environment"
++                @change="scan"
++            /></label>
++            <label
++              >八位取货码<input
++                v-model="digits"
++                inputmode="numeric"
++                required
++                pattern="[0-9]{8}"
++                maxlength="8"
++                placeholder="也可直接输入数字"
++            /></label>
++            <button class="primary" :disabled="busy">核验取货码</button>
++          </form>
++        </template>
++      </div>
++      <div class="row between">
++        <h3>订单时间线</h3>
++        <button class="link" :disabled="busy" @click="load">刷新进度</button>
++      </div>
++      <ol>
++        <li v-for="(event, index) in data.events" :key="index">
++          <small>{{ date(event.at) }}</small>
++          <p>{{ event.text }}</p>
++        </li>
++      </ol>
++      <SupportDialog
++        v-if="support"
++        :id="id"
++        :admin="!participant"
++        :paid="!!order.info?.payment"
++        @close="support = false"
++        @changed="
++          () => {
++            support = false
++            load()
++            emit('changed')
++          }
++        "
++      />
++    </div>
++    <p class="muted" v-else>正在读取订单…</p>
++  </Modal>
++</template>
++<style scoped>
++.handover {
++  background: #f3f6ff;
++  border-radius: 16px;
++  padding: 16px;
++}
++.code {
++  display: grid;
++  justify-items: center;
++  gap: 6px;
++}
++.code strong {
++  font-size: 24px;
++  letter-spacing: 4px;
++}
++ol {
++  list-style: none;
++  padding: 0 0 0 12px;
++  margin: 0;
++}
++li {
++  position: relative;
++  padding: 0 0 18px 18px;
++  border-left: 2px solid var(--border);
++}
++li:before {
++  content: '';
++  position: absolute;
++  width: 10px;
++  height: 10px;
++  background: var(--blue);
++  border-radius: 50%;
++  left: -6px;
++  top: 5px;
++}
++li p {
++  margin: 5px 0;
++  overflow-wrap: anywhere;
++}
++input {
++  max-width: 100%;
++}
++</style>
+diff --git a/web/src/api.ts b/web/src/api.ts
+index e2438ee..6c0ffad 100644
+--- a/web/src/api.ts
++++ b/web/src/api.ts
+@@ -57,6 +57,7 @@ export interface OrderInfo {
+   reviewed: boolean
+ }
+ export interface Seller {
++  followers: number
+   id: number
+   nickname: string
+   verified: boolean
+@@ -102,6 +103,8 @@ export interface Ticket {
+   updatedAt: number
+ }
+ export interface Notice {
++  itemId?: number
++  orderId?: number
+   id: number
+   body: string
+   seen: boolean
+@@ -211,3 +214,23 @@ export const date = (time: number) =>
+     hour: '2-digit',
+     minute: '2-digit',
+   })
++
++// 字典只用于提示。校区展示和学校认证分别保存，不能通过修改个人资料获取认证。
++export const schools = [
++  '星河大学',
++  '海棠大学',
++  '江城理工大学',
++  '清华大学',
++  '北京大学',
++  '复旦大学',
++  '上海交通大学',
++  '浙江大学',
++  '武汉大学',
++  '华中科技大学',
++  '中山大学',
++  '南京大学',
++  '四川大学',
++  '西安交通大学',
++  '哈尔滨工业大学',
++]
++export const campuses = ['主校区', '东校区', '西校区', '南校区', '北校区', '大学城校区', ...schools]

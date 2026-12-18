@@ -38,11 +38,13 @@ public class AdminController {
                 limit -> users.selectList(new QueryWrapper<Account>().orderByDesc("id").last(limit))));
     }
 
+    @org.springframework.transaction.annotation.Transactional
     @PatchMapping("/users/{id}")
     public Api<Void> enable(@PathVariable long id, @RequestParam boolean enabled) {
         int count = users.update(null, new UpdateWrapper<Account>().eq("id", id).ne("role_name", "ADMIN")
                 .set("enabled", enabled).setSql("token_version=token_version+1"));
         if (count != 1) throw Problem.bad("用户不存在或属于管理账号");
+        catalog.sellerChanged(id);
         return Api.ok(null);
     }
 

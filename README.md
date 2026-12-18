@@ -6,6 +6,20 @@
 
 [快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/schema.sql) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
 
+## 第五、六阶段 · 从谈价到当面取货
+
+在两个独立窗口分别点「买家」和「卖家」。买家打开 268 元耳机，点「我要议价」报 200 元。卖家在「订单 → 我的议价」还价 220 元。买家接受后点「协议价下单」，卖家接单。双方打开「面交与取货码」，买家生成二维码，卖家拍照或选图识别，也可输入八位数字。核验通过，买家验货后确认收货。全程只涉及线下确认或模拟余额。
+
+| 场景 | 可以验证的结果 | 代码 |
+|---|---|---|
+| 商品与校园 | 停用卖家从市集、热榜与详情隐藏。求购降至预算和重新上架都会提醒。校区和认证学校提供可搜索的候选词 | [CatalogService](src/main/java/cn/campustrade/catalog/CatalogService.java) |
+| 清仓与通知 | 整包订单独立私聊，已完成订单逐件计入推荐。商品、订单通知可打开对应详情，订单内可查看售后与时间线 | [ChatService](src/main/java/cn/campustrade/chat/ChatService.java) |
+| 面交管理 | 接单后默认 48 小时，支持延期与管理员处理。取货码有效 5 分钟，核验和收货分两步 | [Handover](src/main/java/cn/campustrade/order/Handover.java) |
+| 单件报价 | 买家报价、卖家还价、双方接受后按协议下单。各轮有效 24 小时。下单再锁库存，一份协议只能用一次 | [Bargains](src/main/java/cn/campustrade/order/Bargains.java) |
+| 候补与卖家主页 | 售罄可排队，每补一件按顺序提醒一人。主页展示在售商品、关注人数与交易信用 | [WaitList](src/main/java/cn/campustrade/catalog/WaitList.java) |
+
+[逐步测试与预期结果](docs/05-验收与接口.md) · [从旧数据库升级及一分钟超时演示](docs/运行与部署.md#第五六阶段升级与复测) · [两阶段增量](docs/phase-five-six.patch)
+
 ## 第四阶段 · 从同校求购到毕业清仓
 
 用买家和卖家两个窗口试一遍。买家在「求购广场」发布“耳机”，分类选数码电子，预算 300 元。卖家在「毕业季」把 268 元耳机和 129 元键盘打包卖 350 元。买家看到的单品匹配和整包购买是两个独立入口，库存来自同一批商品。
@@ -144,9 +158,9 @@ cd CampusTrade
 
 ## 运行测试与部署
 
-- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。第四阶段完整回归在本地通过 246 项测试，详见[验收记录](docs/05-验收与接口.md)。
+- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。截至第六阶段，本地完整回归通过 256 项测试，详见[验收记录](docs/05-验收与接口.md)。
 - 在独立演示库运行 `python scripts/smoke.py 18081`，脚本会创建测试账号、订单和商品。请用实际服务端口替换 18081。
-- [第一阶段双窗口验收](scripts/phase-one.cjs)、[第二阶段三角色验收](scripts/phase-two.cjs)、[第三阶段优惠验收](scripts/phase-three.cjs) 和 [第四阶段校园交易验收](scripts/phase-four.cjs) 均使用独立浏览器会话。复现方法见[运行与部署手册](docs/运行与部署.md)。
+- [第一阶段双窗口验收](scripts/phase-one.cjs)、[第二阶段三角色验收](scripts/phase-two.cjs)、[第三阶段优惠验收](scripts/phase-three.cjs)、[第四阶段校园交易验收](scripts/phase-four.cjs) 和 [第五、六阶段交易验收](scripts/phase-six.cjs) 均使用独立浏览器会话。复现方法见[运行与部署手册](docs/运行与部署.md)。
 - 启动 Docker 后可单独运行 `python scripts/verify-compose.py`。与 GitHub Actions 共用的[验收脚本](scripts/verify-compose.py)会生成临时密码、端口、项目和数据卷，实际启动三容器，跑 HTTP 并发用例，核对 Redis 缓存，重启应用并检查订单数，最后清理测试资源。只检查配置时追加 `--config-only`。
 - 使用 MySQL 8 和 Redis 时，可在 PowerShell 执行下面的 Docker Compose 命令。脚本会创建本机密钥文件，数据库与缓存使用独立容器。环境变量、超时配置和排错方法见[运行与部署手册](docs/运行与部署.md)。
 
