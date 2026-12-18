@@ -22,11 +22,13 @@ public class OrderService {
     private final MarketCache cache;
     private final WalletService wallet;
     private final PromotionService promotions;
+    private final GraduationService graduation;
     private final long ttl;
 
     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
                         NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet,
-                        PromotionService promotions) {
+                        PromotionService promotions, GraduationService graduation) {
+        this.graduation = graduation;
         this.promotions = promotions;
         this.wallet = wallet;
         this.users = users;
@@ -48,13 +50,9 @@ public class OrderService {
 
     @Transactional
     public TradeOrder place(long buyer, Checkout req) {
-        // 先拿买家锁再查请求号，使重复请求在首个事务提交后读到原订单。
-        Account account = users.lockBuyer(buyer);
-        if (account == null || !account.enabled) throw Problem.denied();
-        var prior = orders.selectOne(new QueryWrapper<TradeOrder>()
-                .eq("buyer_id", buyer).eq("request_id", req.requestId));
+        var prior = prior(buyer,req.requestId);
         if (prior != null) {
-            if (!prior.itemId.equals(req.itemId) || prior.quantity != req.quantity
+            if (graduation.purchased(prior.id) != null || !prior.itemId.equals(req.itemId) || prior.quantity != req.quantity
                     || prior.unitPrice.compareTo(req.expectedPrice) != 0
                     || !promotions.matches(prior.id, req.promotionId)) {
                 throw Problem.conflict("相同请求号不能用于不同订单");
@@ -92,6 +90,34 @@ public class OrderService {
         return order;
     }
 
+    // 两种下单入口共用同一买家锁和请求号空间，禁止重试时把清仓包替换成第一件单品。
+    private TradeOrder prior(long buyer, String requestId) {
+        Account account = users.lockBuyer(buyer);
+        if (account == null || !account.enabled) throw Problem.denied();
+        return orders.selectOne(new QueryWrapper<TradeOrder>()
+                .eq("buyer_id", buyer).eq("request_id", requestId));
+    }
+
+    @Transactional
+    public TradeOrder placeBundle(long buyer, long id, GraduationService.Purchase req) {
+        TradeOrder previous = prior(buyer,req.requestId());
+        if (previous != null) {
+            if (!Long.valueOf(id).equals(graduation.purchased(previous.id))
+                    || previous.total.compareTo(req.expectedTotal()) != 0)
+                throw Problem.conflict("相同请求号不能用于不同订单");
+            graduation.attach(java.util.List.of(previous));
+            return previous;
+        }
+        TradeOrder order = graduation.reserve(buyer,id,req);
+        order.status = "PENDING";
+        order.updatedAt = order.createdAt = System.currentTimeMillis();
+        order.expiresAt = order.createdAt + ttl;
+        orders.insert(order);
+        graduation.bind(order.id,id);
+        announce(order,"已整包预订，等待接单");
+        return order;
+    }
+
     @Transactional
     public TradeOrder change(long id, long actor, boolean admin, OrderPolicy.Action action) {
         var order = orders.lock(id);
@@ -119,12 +145,15 @@ public class OrderService {
         order.updatedAt = now;
         String message = switch (target) {
             case "CANCELLED", "EXPIRED" -> {
-                if (items.release(order.itemId, order.quantity, now) != 1) throw Problem.missing();
-                promotions.restore(order.id);
+                if (!graduation.finish(order.id,false,now)) {
+                    if (items.release(order.itemId, order.quantity, now) != 1) throw Problem.missing();
+                    promotions.restore(order.id);
+                }
                 yield "EXPIRED".equals(target) ? "已超时，库存已释放" : "已取消，库存已释放";
             }
             case "COMPLETED" -> {
-                if (items.sold(order.itemId, order.quantity, now) != 1) throw Problem.missing();
+                if (!graduation.finish(order.id,true,now) && items.sold(order.itemId, order.quantity, now) != 1)
+                    throw Problem.missing();
                 yield "买家已确认收货，交易完成";
             }
             case "ACCEPTED" -> "卖家已接单，请在 " + order.location + " 面交";
@@ -152,7 +181,9 @@ public class OrderService {
         var filter = new QueryWrapper<TradeOrder>();
         if (user != null) filter.eq(selling ? "seller_id" : "buyer_id", user);
         // filter 仅属于本次调用。Api.page 先同步统计，取列表时才在原条件上追加排序和分页。
-        return Api.page(page, size, () -> orders.selectCount(filter),
+        var result = Api.page(page, size, () -> orders.selectCount(filter),
                 limit -> orders.selectList(filter.orderByDesc("id").last(limit)));
+        graduation.attach(result.rows());
+        return result;
     }
 }

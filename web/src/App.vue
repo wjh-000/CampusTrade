@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-vue-next'
 import { api, user, toast, message, clearSession, type Account } from './api'
+import Enrollment from './Enrollment.vue'
+import HelpDesk from './HelpDesk.vue'
 import Modal from './Modal.vue'
 import Market from './Market.vue'
 import Editor from './Editor.vue'
@@ -35,6 +37,8 @@ const headings: Record<string, string> = {
   wallet: '我的钱包',
   reputation: '我的信用',
   reports: '我的举报',
+  enrollment: '校园认证',
+  help: '校园助手',
 }
 const modal = ref('')
 const query = ref('')
@@ -242,6 +246,8 @@ onUnmounted(() => clearInterval(timer))
       :online="online"
       @changed="refreshCount"
     />
+    <Enrollment v-else-if="view === 'enrollment'" :key="revision" />
+    <HelpDesk v-else-if="view === 'help'" :key="revision" />
     <WalletPanel v-else-if="view === 'wallet'" :key="revision" />
     <Reports v-else-if="view === 'reports'" :key="revision" :admin="false" />
     <Reputation v-else-if="view === 'reputation' && user" :key="revision" :id="user.id" />
@@ -257,6 +263,7 @@ onUnmounted(() => clearInterval(timer))
   </main>
   <footer class="wrap row between">
     <span>CampusTrade · 校园二手交易平台</span>
+    <button class="link" @click="go('help')">校园助手</button>
     <a href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
   </footer>
 
@@ -320,6 +327,10 @@ onUnmounted(() => clearInterval(timer))
     </button>
     <div v-else class="profile-links">
       <button class="soft" @click="go('wallet')">我的钱包</button>
+      <button v-if="user?.roleName === 'USER'" class="soft" @click="go('enrollment')">
+        校园认证
+      </button>
+      <button class="soft" @click="go('help')">智能客服</button>
       <button class="soft" @click="go('reputation')">我的信用</button>
       <button class="soft" @click="go('reports')">我的举报</button>
       <button class="link" @click="go('mine')">我的发布</button>

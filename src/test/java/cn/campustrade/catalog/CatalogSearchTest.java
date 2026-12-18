@@ -17,7 +17,7 @@ import static org.mockito.Mockito.*;
 
 class CatalogSearchTest {
     private final ItemMapper items = mock(ItemMapper.class);
-    private final CatalogService catalog = new CatalogService(items, null, null, null);
+    private final CatalogService catalog = new CatalogService(items, null, null, null, null);
 
     @ParameterizedTest(name = "关键词长度 {0}，最低价 {1}，最高价 {2}")
     @CsvSource({

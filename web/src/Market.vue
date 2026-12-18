@@ -6,6 +6,10 @@ import {
   Sparkles,
   Ticket,
   Store,
+  School,
+  GraduationCap,
+  UsersRound,
+  Megaphone,
   MessageCircle,
   LayoutGrid,
   MonitorSmartphone,
@@ -31,9 +35,12 @@ import {
   message,
   user,
   type Offer,
+  type Seller,
   type Item,
   type Page,
 } from './api'
+import Community from './Community.vue'
+import Graduation from './Graduation.vue'
 import Offers from './Offers.vue'
 import OfferEditor from './OfferEditor.vue'
 import Cover from './Cover.vue'
@@ -83,8 +90,40 @@ const feeds = {
   recommendations: ['猜你喜欢', Sparkles],
   history: ['浏览足迹', History],
   deals: ['领券秒杀', Ticket],
+  school: ['同校好物', School],
+  wants: ['求购广场', Megaphone],
+  following: ['关注动态', UsersRound],
+  graduation: ['毕业季', GraduationCap],
 } as const
 const feed = ref<keyof typeof feeds>('market')
+const seller = ref<Seller>()
+const following = ref(false)
+async function follow() {
+  const profile = seller.value
+  if (!profile || following.value) return
+  following.value = true
+  try {
+    profile.following = await api<boolean>(
+      '/community/follows/' + profile.id,
+      profile.following ? 'DELETE' : 'PUT',
+    )
+    toast(profile.following ? '已关注，上新时会收到通知' : '已取消关注')
+  } finally {
+    following.value = false
+  }
+}
+const community = computed(() =>
+  feed.value === 'school' || feed.value === 'following' || feed.value === 'wants'
+    ? feed.value
+    : undefined,
+)
+const standalone = computed(
+  () => Boolean(community.value) || feed.value === 'graduation' || feed.value === 'deals',
+)
+function ordered() {
+  emit('changed')
+  emit('go', 'orders')
+}
 const offers = ref<Offer[]>([])
 const chosen = ref<number>()
 const selected = computed(() => offers.value.find((o) => o.id === chosen.value))
@@ -150,7 +189,7 @@ async function load(n = 1) {
   }
   try {
     let result: Page<Item>
-    if (feed.value === 'deals') return
+    if (standalone.value) return
     if (feed.value !== 'market') {
       const rows = await api<Item[]>('/me/' + feed.value)
       result = { rows, total: rows.length, page: 1, size: 40 }
@@ -186,17 +225,26 @@ function reset() {
   Object.assign(filters, { quality: '', category: '', min: '', max: '', sort: 'NEWEST' })
   load()
 }
-async function inspect(row: Item | Offer, preferred?: number) {
+let detailSeq = 0
+async function inspect(row: Item | Offer | number, preferred?: number) {
   message.value = ''
-  const id = 'itemId' in row ? row.itemId : row.id
-  const personalized = browsing && user.value && user.value.id !== row.sellerId
-  const [item, favorite, promos] = await Promise.all([
-    browsing || 'itemId' in row ? api<Item>('/items/' + id) : row,
+  const version = ++detailSeq
+  const id = typeof row === 'number' ? row : 'itemId' in row ? row.itemId : row.id
+  // 收藏夹只返回列表摘要。按实际详情里的卖家编号查询名片，清仓包也只需读取一次详情。
+  const item =
+    browsing || typeof row === 'number' || 'itemId' in row ? await api<Item>('/items/' + id) : row
+  if (version !== detailSeq) return
+  const personalized = browsing && user.value && user.value.id !== item.sellerId
+  const [favorite, promos, profile] = await Promise.all([
     user.value && browsing ? api<boolean>('/favorites/' + id) : false,
     personalized ? api<Page<Offer>>('/promotions?itemId=' + id) : undefined,
+    personalized
+      ? api<Seller>('/community/sellers/' + item.sellerId).catch(() => undefined)
+      : undefined,
     // 足迹写入失败不阻塞看商品。等待响应可避免立即切到足迹页时读到旧列表。
     personalized ? api('/me/history/' + id, 'PUT').catch(() => undefined) : undefined,
   ])
+  if (version !== detailSeq) return
   const now = Date.now()
   offers.value = (promos?.rows ?? []).filter(
     (o) => !o.used && (o.held || o.remaining > 0) && now >= o.startsAt && now < o.endsAt,
@@ -205,6 +253,7 @@ async function inspect(row: Item | Offer, preferred?: number) {
   if (preferred && !chosen.value && personalized) {
     toast('此优惠当前不可用，未选中优惠，请确认价格')
   }
+  seller.value = profile
   saved.value = favorite
   detail.value = item
   quantity.value = 1
@@ -298,6 +347,8 @@ onMounted(() => load())
   <p class="section muted" v-if="feed === 'recommendations'">
     参考你近 30 天浏览的品类、收藏和已完成订单。暂无偏好时，优先展示热门商品。
   </p>
+  <Community v-if="community" :key="community" :mode="community" @inspect="inspect" />
+  <Graduation v-if="feed === 'graduation'" @ordered="ordered" @inspect="inspect" />
   <Offers v-if="feed === 'deals'" @show="(o) => inspect(o, o.id)" />
   <template v-if="mode === 'market' && feed === 'market'">
     <div class="toolbar row between">
@@ -361,7 +412,7 @@ onMounted(() => load())
   <p v-if="mode === 'favorites'" class="section muted">
     收藏不占库存。在售商品降价时，你会收到站内通知。
   </p>
-  <template v-if="feed !== 'deals'">
+  <template v-if="!standalone">
     <div v-if="loading || failed || !page.rows.length" class="empty">
       <PackageOpen />
       {{
@@ -471,6 +522,15 @@ onMounted(() => load())
       </div>
       <p>{{ detail.description }}</p>
       <div class="muted row"><MapPin />{{ detail.location }} · 卖家 #{{ detail.sellerId }}</div>
+      <div v-if="seller" class="row between">
+        <span
+          >{{ seller.nickname }}
+          <small v-if="seller.verified" class="current">校园已认证</small></span
+        >
+        <button class="link" :disabled="following" @click="follow">
+          {{ seller.following ? '取消关注' : '关注卖家' }}
+        </button>
+      </div>
       <div v-if="browsing && user && user.id !== detail.sellerId" class="row between">
         <button class="link" @click="extra = 'credit'">查看卖家信用</button>
         <button
@@ -588,18 +648,20 @@ onMounted(() => load())
 
 <style scoped>
 .feeds {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
   margin: 22px 0;
   padding: 5px;
   background: white;
   border: 1px solid var(--border);
   border-radius: 16px;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
 }
 .feeds button {
-  padding: 10px 18px;
+  padding: 12px 2px;
+  white-space: nowrap;
   border-radius: 11px;
   font-weight: 600;
 }
@@ -616,6 +678,11 @@ onMounted(() => load())
   padding: 14px;
   background: var(--light);
   border-radius: 14px;
+}
+@media (max-width: 980px) {
+  .feeds {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 @media (max-width: 620px) {
   .feeds {

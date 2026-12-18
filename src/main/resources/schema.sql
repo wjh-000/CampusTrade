@@ -284,3 +284,72 @@ CREATE TABLE IF NOT EXISTS order_promotion (
   FOREIGN KEY (order_id) REFERENCES trade_order(id),
   FOREIGN KEY (promotion_id) REFERENCES promotion(id)
 );
+
+-- 学籍与用户自行填写的校区分开。线下核验，不存证件号、照片或联系方式。
+CREATE TABLE IF NOT EXISTS enrollment (
+  user_id BIGINT PRIMARY KEY,
+  school VARCHAR(48) NOT NULL,
+  state VARCHAR(12) NOT NULL,
+  reviewer_id BIGINT,
+  version INT NOT NULL DEFAULT 0,
+  updated_at BIGINT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES account(id),
+  FOREIGN KEY (reviewer_id) REFERENCES account(id),
+  INDEX idx_school (state,school,user_id)
+);
+
+CREATE TABLE IF NOT EXISTS seller_follow (
+  follower_id BIGINT NOT NULL,
+  seller_id BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (follower_id,seller_id),
+  FOREIGN KEY (follower_id) REFERENCES account(id),
+  FOREIGN KEY (seller_id) REFERENCES account(id),
+  INDEX idx_follow_seller (seller_id,follower_id)
+);
+
+CREATE TABLE IF NOT EXISTS wanted (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  buyer_id BIGINT NOT NULL,
+  keyword VARCHAR(40) NOT NULL,
+  category VARCHAR(16) NOT NULL,
+  budget DECIMAL(10,2) NOT NULL CHECK (budget>0),
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY (buyer_id) REFERENCES account(id),
+  INDEX idx_wanted_recent (active,id),
+  INDEX idx_wanted_match (active,category,budget),
+  INDEX idx_wanted_owner (buyer_id,id)
+);
+
+-- 清仓包在发布时记录各单品快照，买家下单时才占用每样一件的库存。
+CREATE TABLE IF NOT EXISTS graduation_bundle (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  seller_id BIGINT NOT NULL,
+  title VARCHAR(48) NOT NULL,
+  location VARCHAR(48) NOT NULL,
+  total DECIMAL(10,2) NOT NULL CHECK (total>0),
+  state VARCHAR(12) NOT NULL,
+  ends_at BIGINT NOT NULL,
+  FOREIGN KEY (seller_id) REFERENCES account(id),
+  INDEX idx_bundle_open (state,id),
+  INDEX idx_bundle_owner (seller_id,id)
+);
+
+CREATE TABLE IF NOT EXISTS bundle_line (
+  bundle_id BIGINT NOT NULL,
+  item_id BIGINT NOT NULL,
+  title VARCHAR(64) NOT NULL,
+  price DECIMAL(10,2) NOT NULL,
+  cover VARCHAR(40) NOT NULL,
+  PRIMARY KEY (bundle_id,item_id),
+  FOREIGN KEY (bundle_id) REFERENCES graduation_bundle(id),
+  FOREIGN KEY (item_id) REFERENCES item(id)
+);
+
+CREATE TABLE IF NOT EXISTS bundle_purchase (
+  order_id BIGINT PRIMARY KEY,
+  bundle_id BIGINT NOT NULL,
+  FOREIGN KEY (order_id) REFERENCES trade_order(id),
+  FOREIGN KEY (bundle_id) REFERENCES graduation_bundle(id)
+);

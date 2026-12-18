@@ -56,7 +56,21 @@ export interface OrderInfo {
   serviceState: string | null
   reviewed: boolean
 }
+export interface Seller {
+  id: number
+  nickname: string
+  verified: boolean
+  following: boolean
+}
+export interface BundleLine {
+  bundleId: number
+  itemId: number
+  title: string
+  price: number
+  cover: string
+}
 export interface Order {
+  bundleLines?: BundleLine[]
   info?: OrderInfo
   updatedAt: number
   meeting?: Meeting

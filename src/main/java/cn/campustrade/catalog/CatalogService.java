@@ -34,8 +34,11 @@ public class CatalogService {
     private final PhotoMapper photos;
     private final MarketCache cache;
     private final FavoriteMapper favorites;
+    private final CommunityMapper community;
 
-    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites) {
+    public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites,
+                          CommunityMapper community) {
+        this.community = community;
         this.favorites = favorites;
         this.items = items;
         this.photos = photos;
@@ -114,8 +117,13 @@ public class CatalogService {
         item.stock = form.stock;
         item.cover = form.cover;
         item.updatedAt = now;
-        if (id == null) items.insert(item);
-        else items.updateById(item);
+        if (id == null) {
+            items.insert(item);
+            // 仅首次发布触发。通知写入和商品入库共用一个事务。
+            String preview = item.title + " · ¥" + item.price.toPlainString() + "（#" + item.id + "）";
+            community.notifyFollowers(owner,"关注上新 · " + preview + "，去关注动态查看",now);
+            community.notifyWanted(item,"求购匹配 · " + preview + "，去求购广场查看",now);
+        } else items.updateById(item);
         if (id != null) items.clearImages(id);
         for (int index = 0; index < item.gallery.size(); index++) {
             items.addImage(item.id, index + 1, item.gallery.get(index));

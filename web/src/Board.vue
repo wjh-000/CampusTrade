@@ -18,6 +18,7 @@ import Cover from './Cover.vue'
 import Modal from './Modal.vue'
 import MeetingPanel from './MeetingPanel.vue'
 import OrderTools from './OrderTools.vue'
+import Enrollment from './Enrollment.vue'
 import Insights from './Insights.vue'
 import Reports from './Reports.vue'
 import SupportQueue from './SupportQueue.vue'
@@ -26,7 +27,7 @@ const { view, refresh } = defineProps<{ view: string; refresh: number }>()
 const emit = defineEmits<{ changed: []; chat: [number]; wallet: [] }>()
 const admin = view === 'admin'
 const tabs = admin
-  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板']
+  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板', '校园认证']
   : ['我买到的', '我卖出的']
 const tab = ref(0)
 const orders = ref<Order[]>([])
@@ -118,6 +119,7 @@ onMounted(() => load())
   <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
   <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
   <Insights v-else-if="admin && tab === 5" :key="refresh" />
+  <Enrollment v-else-if="admin && tab === 6" :key="refresh" admin />
   <template v-else>
     <div class="empty" v-if="loading || !total">
       <Inbox />{{ loading ? '加载中…' : '这里还没有记录' }}
@@ -167,6 +169,9 @@ onMounted(() => load())
             }}</small
           >
           <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
+          <div class="muted" v-if="o.bundleLines?.length">
+            整包明细 · {{ o.bundleLines.map((l) => l.title + ' × 1').join('、') }}
+          </div>
           <span class="current" v-if="o.info?.discount"
             >{{ o.info.promotionKind === 'FLASH' ? '限时秒杀' : '单品券' }} · 已减 ¥{{
               money(o.info.discount)

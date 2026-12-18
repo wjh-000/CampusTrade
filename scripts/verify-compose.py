@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([sys.executable, "smoke.py", env["APP_PORT"]], cwd=ROOT/"scripts", check=True)
         subprocess.run([sys.executable, "growth-smoke.py", env["APP_PORT"]],
                        cwd=ROOT/"scripts", env=env, check=True)
+        subprocess.run([sys.executable, "community-smoke.py", env["APP_PORT"]],
+                       cwd=ROOT/"scripts", env=env, check=True)
         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
             assert response.status == 200
         assert redis("ping") == "PONG"
@@ -55,7 +57,7 @@ with tempfile.TemporaryDirectory() as directory:
         print("PASS Redis contains a live product cache entry")
         sql = 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -ucampus -N campus_trade -e "SELECT COUNT(*) FROM trade_order"'
         count = compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True)
-        assert int(count) >= 5
+        assert int(count) >= 7
         compose("restart", "app")
         compose("up", "--wait", "--wait-timeout", "180", "--no-build")
         assert compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True) == count

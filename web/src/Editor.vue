@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { UploadCloud, X } from 'lucide-vue-next'
-import { api, categories, qualities, type Item, toast } from './api'
+import { api, categories, qualities, type Item, toast, money } from './api'
 import Cover from './Cover.vue'
 import Modal from './Modal.vue'
 
@@ -19,6 +19,44 @@ const form = reactive({
   version: item?.version,
 })
 
+interface Suggestion {
+  draft: string
+  source: string
+  tip: string
+  estimate: number | null
+  low: number
+  high: number
+  samples: number
+}
+const suggestion = ref<Suggestion>()
+const writing = ref(false)
+let revision = 0
+watch(
+  () => [form.title, form.category, form.quality, form.location, form.description],
+  () => {
+    ++revision
+    suggestion.value = undefined
+  },
+)
+async function suggest() {
+  if (writing.value) return
+  if (!form.title) return toast('请先填商品名称')
+  if (form.description.length > 300) return toast('生成文案前请把描述精简到 300 字以内')
+  writing.value = true
+  const id = ++revision
+  try {
+    const result = await api<Suggestion>('/assistant/listing', 'POST', {
+      title: form.title,
+      quality: form.quality,
+      category: form.category,
+      location: form.location,
+      facts: form.description,
+    })
+    if (id === revision) suggestion.value = result
+  } finally {
+    writing.value = false
+  }
+}
 const images = ref<string[]>(item ? [item.cover, ...(item.gallery || [])] : [])
 function add(id: string) {
   if (images.value.includes(id)) return toast('这张图已添加')
@@ -118,6 +156,32 @@ async function submit() {
           rows="3"
         ></textarea>
       </label>
+      <div class="stack assistant">
+        <button type="button" class="soft" :disabled="writing || busy" @click="suggest">
+          {{ writing ? '正在整理…' : '发布助手 · 生成文案与估价' }}
+        </button>
+        <template v-if="suggestion">
+          <strong>{{ suggestion.source === 'OLLAMA' ? '本机模型润色' : '本地模板草稿' }}</strong>
+          <p style="white-space: pre-wrap">{{ suggestion.draft }}</p>
+          <small>{{ suggestion.tip }}。请核对事实，采用后仍可编辑。</small>
+          <template v-if="suggestion.estimate !== null">
+            <b>参考价 ¥{{ money(suggestion.estimate) }}</b>
+            <small
+              >来自 {{ suggestion.samples }} 位其他卖家的相似在售价，范围 ¥{{
+                money(suggestion.low)
+              }}
+              至 ¥{{ money(suggestion.high) }}。样本有限，不代表实际成交价。</small
+            >
+            <button type="button" class="link" @click="form.price = suggestion.estimate">
+              使用参考价
+            </button>
+          </template>
+          <small v-else>暂无可靠的相似商品样本，请自行定价。</small>
+          <button type="button" class="link" @click="form.description = suggestion.draft">
+            采用草稿
+          </button>
+        </template>
+      </div>
       <div class="row">
         <label class="soft upload"
           ><UploadCloud />上传照片 {{ images.length }}/6<input
@@ -169,6 +233,11 @@ async function submit() {
 </template>
 
 <style scoped>
+.assistant {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+}
 .photos {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

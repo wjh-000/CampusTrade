@@ -27,4 +27,7 @@ public class TradeOrder {
     @TableField(exist = false)
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public OrderInfo info;
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    public java.util.List<GraduationBundle.Line> bundleLines = new java.util.ArrayList<>();
 }
