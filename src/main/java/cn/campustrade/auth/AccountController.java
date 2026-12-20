@@ -33,11 +33,14 @@ public class AccountController {
     public record Profile(@NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus) {}
 
     // 只返回页面需要的公开字段，不直接序列化整组运行配置。
+    @Value("${trade.invited:false}")
+    private boolean invited;
+
     public record PublicConfig(boolean demo, int expireMinutes) {}
 
     @GetMapping("/config")
     public Api<PublicConfig> config(@Value("${trade.seed}") boolean demo) {
-        return Api.ok(new PublicConfig(demo, timing.expireMinutes()));
+        return Api.ok(new PublicConfig(demo && !invited, timing.expireMinutes()));
     }
 
     @PostMapping("/auth/register")

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newRequestId } from './requestId'
 import { ref } from 'vue'
 import { Wallet, ArrowDownLeft, ArrowUpRight } from 'lucide-vue-next'
 import { api, date, money, states, toast, type Page } from './api'
@@ -29,7 +30,7 @@ async function fund() {
   if (busy.value) return
   busy.value = true
   try {
-    key ||= crypto.randomUUID()
+    key ||= newRequestId()
     await api('/wallet/top-ups', 'POST', { amount: amount.value, requestId: key })
     key = ''
     topping.value = false

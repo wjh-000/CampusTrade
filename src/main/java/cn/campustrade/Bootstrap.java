@@ -27,15 +27,23 @@ public class Bootstrap implements ApplicationRunner {
         this.adminPassword = password;
     }
 
+    // 受邀体验使用临时内存库。样例商品仍可浏览，内置账户没有公开登录口令。
+    @Value("${trade.invited:false}")
+    private boolean invited;
+
+    private String samplePassword() {
+        return invited ? java.util.UUID.randomUUID().toString() : "Campus@123";
+    }
+
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
         if (!demo && adminPassword.length() < 12) throw new IllegalStateException("管理员密码至少 12 位");
         if (users.exists(new QueryWrapper<Account>().eq("role_name", "ADMIN"))) return;
-        service.create("admin", demo ? "Campus@123" : adminPassword, "管理员", "主校区", "ADMIN");
+        service.create("admin", demo ? samplePassword() : adminPassword, "管理员", "主校区", "ADMIN");
         if (!demo) return;
-        service.create("buyer", "Campus@123", "林小禾", "主校区", "USER");
-        var seller = service.create("seller", "Campus@123", "周同学", "东校区", "USER");
+        service.create("buyer", samplePassword(), "林小禾", "主校区", "USER");
+        var seller = service.create("seller", samplePassword(), "周同学", "东校区", "USER");
         // 演示图片按图集中的位置编号。倒序插入，首页始终按主键倒序展示。
         String[] data = {
             "复古微单相机 · 含套头|DIGITAL|LIKE_NEW|1599|图书馆南门|快门约三千次，带原装电池、充电器和相机包。支持现场试拍。",

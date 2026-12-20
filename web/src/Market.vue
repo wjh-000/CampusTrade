@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newRequestId } from './requestId'
 import { ref, reactive, onMounted, computed } from 'vue'
 import {
   Heart,
@@ -271,7 +272,7 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
   saved.value = favorite
   detail.value = item
   quantity.value = 1
-  requestId = crypto.randomUUID()
+  requestId = newRequestId()
 }
 async function toggleFavorite(id: number, remove: boolean) {
   if (!user.value) {
@@ -326,7 +327,7 @@ async function checkout() {
   }
 }
 function changeQuantity() {
-  requestId = crypto.randomUUID()
+  requestId = newRequestId()
 }
 async function change(row: Item) {
   const active = row.status !== 'ACTIVE'

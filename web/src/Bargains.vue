@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newRequestId } from './requestId'
 import { onMounted, ref } from 'vue'
 import { api, date, money, toast, user, type Page } from './api'
 import Modal from './Modal.vue'
@@ -53,7 +54,7 @@ async function answer(b: Bid, action: string) {
 async function buy(b: Bid) {
   if (busy.value) return
   busy.value = true
-  if (!keys.has(b.id)) keys.set(b.id, crypto.randomUUID())
+  if (!keys.has(b.id)) keys.set(b.id, newRequestId())
   try {
     await api('/orders', 'POST', {
       bidId: b.id,

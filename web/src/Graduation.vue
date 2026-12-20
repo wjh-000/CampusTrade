@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newRequestId } from './requestId'
 import { ref, computed, onMounted } from 'vue'
 import { GraduationCap, PackageOpen } from 'lucide-vue-next'
 import { api, money, user, date, toast, type Item, type Page, type BundleLine } from './api'
@@ -99,7 +100,7 @@ async function confirm() {
       toast('已撤下清仓包')
     } else {
       // 请求结果未知时，重复点击同一清仓包继续使用同一个请求编号。
-      if (!keys.has(b.id)) keys.set(b.id, crypto.randomUUID())
+      if (!keys.has(b.id)) keys.set(b.id, newRequestId())
       await api('/bundles/' + b.id + '/orders', 'POST', {
         expectedTotal: b.total,
         requestId: keys.get(b.id),

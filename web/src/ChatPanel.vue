@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newRequestId } from './requestId'
 import { nextTick, ref, watch } from 'vue'
 import { ArrowLeft, MessagesSquare, Send } from 'lucide-vue-next'
 import { api, date, user, type Page } from './api'
@@ -97,7 +98,7 @@ async function send() {
   const body = draft.value.trim()
   if (!id || !body || sending.value) return
   sending.value = true
-  requestId ||= crypto.randomUUID()
+  requestId ||= newRequestId()
   try {
     await api('/chats/' + id, 'POST', { body, requestId })
     if (selected.value === id) {
