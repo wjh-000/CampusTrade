@@ -9,6 +9,41 @@ index ffa3e38..fd8b670 100644
 -      - name: Build and exercise app, MySQL and Redis
 +      - name: Verify app, MySQL, Redis, RabbitMQ, MinIO and Elasticsearch
          run: python3 scripts/verify-compose.py
+diff --git a/Dockerfile b/Dockerfile
+index 9f921d2..d67f702 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -10,7 +10,29 @@ WORKDIR /app
+ COPY pom.xml ./
+ COPY src/ src/
+ COPY --from=ui /web/dist web/dist
+-RUN mvn -B -ntp package
++# Preserve downloaded artifacts across builds. Only retry Central transfer errors.
++RUN --mount=type=cache,target=/root/.m2/repository,sharing=locked <<'BUILD'
++set -eu
++if mvn -B -ntp package > /tmp/maven.log 2>&1; then
++    cat /tmp/maven.log
++else
++    cat /tmp/maven.log
++    grep -Eq 'Could not transfer .*from/to central .*(429|50[0234]|timed out|Connection reset)' /tmp/maven.log || exit 1
++    echo 'Retrying Maven Central via Google mirror'
++    cat > /tmp/mirror.xml <<'XML'
++<settings>
++  <mirrors>
++    <mirror>
++      <id>google-central</id>
++      <mirrorOf>central</mirrorOf>
++      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
++    </mirror>
++  </mirrors>
++</settings>
++XML
++    mvn -B -ntp -U -s /tmp/mirror.xml package
++fi
++BUILD
+ 
+ FROM eclipse-temurin:17-jre
+ WORKDIR /app
 diff --git a/compose.plus.yaml b/compose.plus.yaml
 new file mode 100644
 index 0000000..3203950

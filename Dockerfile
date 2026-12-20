@@ -10,7 +10,29 @@ WORKDIR /app
 COPY pom.xml ./
 COPY src/ src/
 COPY --from=ui /web/dist web/dist
-RUN mvn -B -ntp package
+# Preserve downloaded artifacts across builds. Only retry Central transfer errors.
+RUN --mount=type=cache,target=/root/.m2/repository,sharing=locked <<'BUILD'
+set -eu
+if mvn -B -ntp package > /tmp/maven.log 2>&1; then
+    cat /tmp/maven.log
+else
+    cat /tmp/maven.log
+    grep -Eq 'Could not transfer .*from/to central .*(429|50[0234]|timed out|Connection reset)' /tmp/maven.log || exit 1
+    echo 'Retrying Maven Central via Google mirror'
+    cat > /tmp/mirror.xml <<'XML'
+<settings>
+  <mirrors>
+    <mirror>
+      <id>google-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+    </mirror>
+  </mirrors>
+</settings>
+XML
+    mvn -B -ntp -U -s /tmp/mirror.xml package
+fi
+BUILD
 
 FROM eclipse-temurin:17-jre
 WORKDIR /app

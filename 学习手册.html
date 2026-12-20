@@ -8321,4 +8321,5 @@ examples = {
 <p><code>docs/phase-seven-ten.patch</code> 是从 <code>9a2863c</code> 起的本轮源码、依赖、部署和验收脚本增量。在本版运行 <code>git apply --reverse --check docs/phase-seven-ten.patch</code> 验证差异。第 01 章新增体验方式，第 04 章重写两版口述，第 05 章给出接口、手工步骤、实测数据和限制。扩展容器状态以对应提交的 GitHub Actions 结果为准。本轮到第十阶段结束。</p>
 <h3>容器验收修订</h3>
 <p>首次扩展验收在启动阶段失败，原 MinIO 镜像的 Docker Hub 标签查询返回 404。改用固定摘要的 Chainguard MinIO，按镜像声明的非特权用户初始化数据卷，并为验收脚本增加阶段提示，便于从 Actions 摘要定位问题。</p>
+<p>镜像拉取恢复后，云端 Maven Central 返回 429（下载限流）。Dockerfile 增加下载缓存，仅在指定的依赖传输错误下切换到 Maven Central 的 Google 镜像重试一次。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>
