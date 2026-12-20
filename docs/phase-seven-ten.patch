@@ -11,10 +11,10 @@ index ffa3e38..fd8b670 100644
          run: python3 scripts/verify-compose.py
 diff --git a/compose.plus.yaml b/compose.plus.yaml
 new file mode 100644
-index 0000000..f5ada5f
+index 0000000..3203950
 --- /dev/null
 +++ b/compose.plus.yaml
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,63 @@
 +# 和 compose.yaml 叠加。只在 Compose 内网提供服务，不发布端口。
 +services:
 +  broker:
@@ -29,8 +29,17 @@ index 0000000..f5ada5f
 +      retries: 25
 +    volumes:
 +      - broker:/var/lib/rabbitmq
++  # 只在启动时调整命名卷根目录的属主，MinIO 进程始终以非 root 身份运行。
++  media-init:
++    image: busybox:1.37
++    command: ["chown", "65532:65532", "/data"]
++    volumes:
++      - media:/data
 +  media:
-+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
++    image: chainguard/minio@sha256:e4d7e793dd1057d6b5c1157100022f00b3f78ca562aded06e88a6c32f75cb9a6
++    depends_on:
++      media-init:
++        condition: service_completed_successfully
 +    environment:
 +      MINIO_ROOT_USER: campus-media
 +      MINIO_ROOT_PASSWORD: ${MEDIA_PASSWORD:?define MEDIA_PASSWORD}
@@ -426,7 +435,7 @@ index 4743b10..c2b5c76 100644
                 'web/index.html', 'web/package.json', 'web/package-lock.json', 'web/vite.config.ts',
                 'web/tsconfig.json']
 diff --git a/scripts/verify-compose.py b/scripts/verify-compose.py
-index b37983e..c9575dd 100644
+index b37983e..685d587 100644
 --- a/scripts/verify-compose.py
 +++ b/scripts/verify-compose.py
 @@ -15,7 +15,7 @@ env = os.environ.copy()
@@ -447,13 +456,31 @@ index b37983e..c9575dd 100644
      return subprocess.run(command, cwd=ROOT, env=env, check=True, text=True,
                            stdout=subprocess.PIPE if capture else None).stdout
  
-@@ -54,6 +54,20 @@ with tempfile.TemporaryDirectory() as directory:
+@@ -42,30 +42,59 @@ with tempfile.TemporaryDirectory() as directory:
+         print("PASS Compose configuration only")
+         sys.exit(0)
+     subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True)
++    stage = "compose startup"
+     try:
+         compose("up", "--build", "--wait", "--wait-timeout", "300")
+         compose("ps")
++        stage = "smoke"
+         subprocess.run([sys.executable, "smoke.py", env["APP_PORT"]], cwd=ROOT/"scripts", check=True)
++        stage = "growth-smoke"
+         subprocess.run([sys.executable, "growth-smoke.py", env["APP_PORT"]],
                         cwd=ROOT/"scripts", env=env, check=True)
-         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
-             assert response.status == 200
++        stage = "community-smoke"
+         subprocess.run([sys.executable, "community-smoke.py", env["APP_PORT"]],
+                        cwd=ROOT/"scripts", env=env, check=True)
++        stage = "exchange-smoke"
+         subprocess.run([sys.executable, "exchange-smoke.py", env["APP_PORT"]],
+                        cwd=ROOT/"scripts", env=env, check=True)
++        stage = "platform-smoke"
 +        subprocess.run([sys.executable, "platform-smoke.py", env["APP_PORT"]],
 +                       cwd=ROOT/"scripts", env=env, check=True)
++        stage = "broker health"
 +        compose("exec","-T","broker","rabbitmq-diagnostics","-q","ping")
++        stage = "search index"
 +        count_index = compose("exec","-T","search","curl","-fsS",
 +                              "http://localhost:9200/campus-items/_count", capture=True)
 +        assert json.loads(count_index)["count"] > 0
@@ -461,18 +488,29 @@ index b37983e..c9575dd 100644
 +            return compose("exec","-T","mysql","sh","-ec",
 +                           'MYSQL_PWD=$MYSQL_PASSWORD mysql -ucampus -N campus_trade -e "' + query + '"',
 +                           capture=True).strip()
++        stage = "migration and storage"
 +        assert int(sql_value("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1")) >= 5
 +        assert int(sql_value("SELECT COUNT(*) FROM avatar WHERE LEFT(content,4)=0x6F626A3A")) > 0
 +        print("PASS queue, MinIO reference, Elasticsearch index, Flyway history")
++        stage = "redis script and cache"
+         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
+             assert response.status == 200
 +        assert 'cmdstat_eval' in redis("info commandstats")
          assert redis("ping") == "PONG"
          assert int(redis("ttl ct:v1:hot")) > 0
          print("PASS Redis contains a live product cache entry")
-@@ -66,6 +80,9 @@ with tempfile.TemporaryDirectory() as directory:
+         sql = 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -ucampus -N campus_trade -e "SELECT COUNT(*) FROM trade_order"'
+         count = compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True)
+         assert int(count) >= 7
++        stage = "app restart"
+         compose("restart", "app")
+         compose("up", "--wait", "--wait-timeout", "180", "--no-build")
+         assert compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True) == count
          with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items", timeout=10) as response:
              assert json.load(response)["data"]["total"] >= 1
          print("PASS app restart, readiness and MySQL order count", count.strip())
 +    except Exception:
++        print("::error::Integration stage failed - "+stage, flush=True)
 +        compose("ps","-a")
 +        raise
      finally:

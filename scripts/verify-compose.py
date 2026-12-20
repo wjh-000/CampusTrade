@@ -42,21 +42,27 @@ with tempfile.TemporaryDirectory() as directory:
         print("PASS Compose configuration only")
         sys.exit(0)
     subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True)
+    stage = "compose startup"
     try:
         compose("up", "--build", "--wait", "--wait-timeout", "300")
         compose("ps")
+        stage = "smoke"
         subprocess.run([sys.executable, "smoke.py", env["APP_PORT"]], cwd=ROOT/"scripts", check=True)
+        stage = "growth-smoke"
         subprocess.run([sys.executable, "growth-smoke.py", env["APP_PORT"]],
                        cwd=ROOT/"scripts", env=env, check=True)
+        stage = "community-smoke"
         subprocess.run([sys.executable, "community-smoke.py", env["APP_PORT"]],
                        cwd=ROOT/"scripts", env=env, check=True)
+        stage = "exchange-smoke"
         subprocess.run([sys.executable, "exchange-smoke.py", env["APP_PORT"]],
                        cwd=ROOT/"scripts", env=env, check=True)
-        with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
-            assert response.status == 200
+        stage = "platform-smoke"
         subprocess.run([sys.executable, "platform-smoke.py", env["APP_PORT"]],
                        cwd=ROOT/"scripts", env=env, check=True)
+        stage = "broker health"
         compose("exec","-T","broker","rabbitmq-diagnostics","-q","ping")
+        stage = "search index"
         count_index = compose("exec","-T","search","curl","-fsS",
                               "http://localhost:9200/campus-items/_count", capture=True)
         assert json.loads(count_index)["count"] > 0
@@ -64,9 +70,13 @@ with tempfile.TemporaryDirectory() as directory:
             return compose("exec","-T","mysql","sh","-ec",
                            'MYSQL_PWD=$MYSQL_PASSWORD mysql -ucampus -N campus_trade -e "' + query + '"',
                            capture=True).strip()
+        stage = "migration and storage"
         assert int(sql_value("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1")) >= 5
         assert int(sql_value("SELECT COUNT(*) FROM avatar WHERE LEFT(content,4)=0x6F626A3A")) > 0
         print("PASS queue, MinIO reference, Elasticsearch index, Flyway history")
+        stage = "redis script and cache"
+        with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
+            assert response.status == 200
         assert 'cmdstat_eval' in redis("info commandstats")
         assert redis("ping") == "PONG"
         assert int(redis("ttl ct:v1:hot")) > 0
@@ -74,6 +84,7 @@ with tempfile.TemporaryDirectory() as directory:
         sql = 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -ucampus -N campus_trade -e "SELECT COUNT(*) FROM trade_order"'
         count = compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True)
         assert int(count) >= 7
+        stage = "app restart"
         compose("restart", "app")
         compose("up", "--wait", "--wait-timeout", "180", "--no-build")
         assert compose("exec", "-T", "mysql", "sh", "-ec", sql, capture=True) == count
@@ -81,6 +92,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert json.load(response)["data"]["total"] >= 1
         print("PASS app restart, readiness and MySQL order count", count.strip())
     except Exception:
+        print("::error::Integration stage failed - "+stage, flush=True)
         compose("ps","-a")
         raise
     finally:
