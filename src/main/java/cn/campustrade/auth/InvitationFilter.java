@@ -17,6 +17,8 @@ import java.util.Arrays;
 @ConditionalOnProperty(name="trade.invited", havingValue="true")
 public class InvitationFilter extends OncePerRequestFilter {
     private final String key;
+    // 每次启动各不相同。公开探针只用于比对进程身份，不包含邀请密钥或用户信息。
+    private final String instance = java.util.UUID.randomUUID().toString();
 
     public InvitationFilter(@Value("${trade.invite-key}") String key,
                             @Value("${spring.datasource.url}") String url,
@@ -34,6 +36,11 @@ public class InvitationFilter extends OncePerRequestFilter {
         res.setHeader("X-Robots-Tag","noindex, nofollow");
         res.setHeader("X-Frame-Options","DENY");
         String path = req.getRequestURI();
+        if ("/invite/status".equals(path) && "GET".equals(req.getMethod())) {
+            res.setContentType("text/plain;charset=UTF-8");
+            res.getWriter().write(instance);
+            return;
+        }
         if ("/invite".equals(path) && "POST".equals(req.getMethod()) && key.equals(req.getHeader("X-Invite"))) {
             boolean secure = "https".equals(req.getHeader("X-Forwarded-Proto")) || req.isSecure();
             res.setHeader("Set-Cookie","ct_access="+key+"; Path=/; HttpOnly; SameSite=Lax"+(secure?"; Secure":""));

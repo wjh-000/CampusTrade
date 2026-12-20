@@ -14,6 +14,24 @@ class InvitationFilterTest {
         assertThrows(IllegalArgumentException.class, () -> new InvitationFilter(key,"jdbc:h2:file:demo",true));
     }
 
+    @Test void probeIdentifiesOnlyTheCurrentInstance() throws Exception {
+        var other = new InvitationFilter(key, "jdbc:h2:mem:other", true);
+        String first = probe(filter);
+        assertEquals(first, probe(filter));
+        assertNotEquals(first, probe(other));
+        assertFalse(first.contains(key));
+        assertEquals(first, java.util.UUID.fromString(first).toString());
+    }
+
+    private String probe(InvitationFilter target) throws Exception {
+        var res = new MockHttpServletResponse();
+        target.doFilter(new MockHttpServletRequest("GET","/invite/status"),res,new MockFilterChain());
+        assertEquals(200,res.getStatus());
+        assertEquals("no-store",res.getHeader("Cache-Control"));
+        assertNull(res.getHeader("Set-Cookie"));
+        return res.getContentAsString();
+    }
+
     @Test void inviteOnly() throws Exception {
         for (String path : new String[]{"/api/config","/api/auth/login","/ws/chat","/invite"}) {
             var res = new MockHttpServletResponse();

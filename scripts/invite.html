@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CampusTrade · 扫码体验</title>
+<style>
+*{box-sizing:border-box}body{background:#edf4f0;color:#173830;max-width:900px;margin:5vh auto;padding:20px;font:16px/1.6 system-ui}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+h1,h2,p{margin:0 0 10px}h1{letter-spacing:-1px}h2{font-size:20px}small{color:#506a63}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;margin:20px 0}
+article{padding:24px;background:white;border-radius:18px;border:1px solid #d9e7de}
+article:first-child{border-top:4px solid #08816a}a{color:#006b56;font-weight:bold}img{display:block;width:248px;max-width:100%;margin:0 auto}
+input{padding:10px;background:#f6f8f7;width:100%;border:1px solid #d9e7de;border-radius:8px;margin:12px 0;color:#2b5147}
+[hidden]{display:none!important}#note{color:#79500c;background:#fff6e3;padding:14px;border-radius:10px}
+</style>
+<header><h1>CampusTrade · 扫码体验</h1><small id="clock"></small></header>
+<p>请用系统相机扫码，在浏览器中打开。同一 Wi-Fi 下也优先扫通用入口。请勿使用旧截图。</p>
+<div id="note" role="status">正在读取本机分享状态…</div>
+<main>
+<article id="public" hidden><h2>推荐 · 手机通用入口</h2>
+<p>同一 Wi-Fi 和异地都可用。免费服务可能较慢，若出现 No tunnel here，请等新码出现再扫。</p></article>
+<article id="lan" hidden><h2>局域网直连</h2>
+<p>仅在设备可互访时使用。若连接超时，先扫通用入口。也可让电脑连接手机热点，再重新启动分享。</p></article>
+</main>
+<small>各自注册临时账号，使用模拟信息。链接相当于邀请凭证，请只转给受邀者。停止分享后数据清空。</small>
+<script>
+const ids = ['public','lan']
+const note = document.querySelector('#note')
+function reset(card) {
+  card.hidden = true
+  card.querySelector('section')?.remove()
+}
+function show(id, link, qr) {
+  const card = document.getElementById(id)
+  if (!link) return reset(card)
+  if (card.querySelector('input')?.value === link) return
+  reset(card)
+  const box = document.createElement('section')
+  if (qr) {
+    const img = document.createElement('img')
+    img.src = id + '.png?v=' + Date.now()
+    img.alt = '体验邀请二维码'
+    box.append(img)
+  }
+  const input = document.createElement('input')
+  input.readOnly = true
+  input.value = link
+  input.onclick = () => input.select()
+  input.setAttribute('aria-label','完整邀请链接，点击全选')
+  const open = document.createElement('a')
+  open.href = link
+  open.textContent = '在本机打开'
+  open.target = '_blank'
+  open.rel = 'noreferrer'
+  box.append(input,open)
+  card.append(box)
+  card.hidden = false
+}
+let data = {}
+function render() {
+  const fresh = data.until > Date.now() && data.deadline > Date.now()
+  for (const id of ids) show(id, fresh && data[id], data.qr?.includes(id))
+  document.querySelector('#clock').textContent = fresh ? '截止 ' + data.expires : ''
+  note.hidden = fresh && !!data.public
+  note.textContent = !fresh ? '分享已停止或状态过期。请双击 share.cmd 启动。' :
+    !data.lan ? '原网络不可用，请在新网络下重新启动分享。' :
+    !data.enabled ? '仅局域网模式，未开启公网分享。' :
+    '正在连接并核验公网入口，验证成功后自动显示二维码。'
+}
+window.invitation = state => { data = state; render() }
+function refresh() {
+  render()
+  const s = document.createElement('script')
+  s.src = 'current.js?v=' + Date.now()
+  s.onload = s.onerror = () => s.remove()
+  document.head.append(s)
+}
+refresh()
+setInterval(refresh,3000)
+</script></html>

@@ -2,6 +2,8 @@
 const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const links = require('../tmp/share/links.json')
+const { pathToFileURL } = require('node:url')
+const { resolve } = require('node:path')
 const { randomBytes } = require('node:crypto')
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const title = '联调教材' + randomBytes(3).toString('hex')
@@ -26,6 +28,18 @@ async function join(browser, url, width) {
 async function test() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
+    const invite = await browser.newPage()
+    await invite.goto(pathToFileURL(resolve(__dirname, '../tmp/share/index.html')).href)
+    for (const id of process.argv.includes('--public') ? ['lan', 'public'] : ['lan']) {
+      const card = invite.locator('#' + id)
+      await card.locator('a').waitFor()
+      assert(await card.locator('a').getAttribute('href') === links[id])
+      if (await card.locator('img').count()) {
+        await card.locator('img').evaluate(img => img.decode())
+      }
+    }
+    await invite.close()
+    console.log('PASS live invitation page')
     const s = await join(browser, links.lan, 1250)
     await button(s, '发布闲置').click()
     await s.getByLabel('商品名称').fill(title)
