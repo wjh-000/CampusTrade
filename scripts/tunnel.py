@@ -1,5 +1,6 @@
 """受邀体验的临时 HTTPS 入口。使用系统 OpenSSH 的匿名模式，不读取用户的 SSH 密钥。"""
 import http.client
+import shutil
 from pathlib import Path
 import uuid
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener, Request
@@ -11,8 +12,21 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT/'tmp/share'
 
 
-def open_tunnel(site):
+def available_routes():
+    routes = []
+    if shutil.which('node') and (ROOT/'tmp/line/node_modules/tunnelmole/dist/src/index.js').is_file():
+        routes.append('tunnelmole')
+    if shutil.which('ssh'):
+        routes.append('localhost')
+    return routes
+
+
+def open_tunnel(site, route='localhost'):
     url = urlsplit(site)
+    if route == 'tunnelmole':
+        with (WORK/'tunnel.log').open('w') as log:
+            return subprocess.Popen(['node','--dns-result-order=ipv4first',str(ROOT/'scripts/relay.cjs'),url.hostname],
+                                    cwd=WORK,stdout=log,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL)
     # 使用单独的主机记录文件，首次信任后拒绝主机密钥变化。
     command = ['ssh','-F','none','-T','-o','BatchMode=yes','-o','IdentityAgent=none',
                '-o','PubkeyAuthentication=no','-o','UserKnownHostsFile=known_hosts',
@@ -28,6 +42,9 @@ def public_url():
     with (WORK/'tunnel.log').open('rb') as log:
         log.seek(max(0, log.seek(0, 2) - 128 * 1024))
         text = log.read().decode('utf8', errors='replace')
+    direct = re.findall(r'^CampusTrade route (https://[a-zA-Z0-9-]+\.tunnelmole\.(?:net|com))\s*$',text,re.M)
+    if direct:
+        return direct[-1]
     urls=re.findall(r'tunneled with tls termination, (https://[a-zA-Z0-9-]+\.(?:app\.)?(?:lhr\.life|localhost\.run|lhr\.rocks|lhr\.link))\b',text)
     return urls[-1] if urls else None
 
@@ -52,7 +69,10 @@ def probe(url, timeout=10):
 
 class Tunnel:
     """只显示最近核验通过的地址。退出或持续不可达时退避重连。"""
-    def __init__(self, site, instance):
+    def __init__(self, site, instance, routes=('localhost',)):
+        self.routes = tuple(routes)
+        self.index = 0
+        self.latency = None
         self.site = site
         self.instance = instance
         self.process = None
@@ -78,6 +98,8 @@ class Tunnel:
 
     def reconnect(self, now):
         self.close()
+        self.index = (self.index + 1) % len(self.routes)
+        self.latency = None
         self.retry_at = now + self.delay
         self.delay = min(120, self.delay * 2)
 
@@ -85,7 +107,7 @@ class Tunnel:
         if self.process is None:
             if now >= self.retry_at:
                 try:
-                    self.process = open_tunnel(self.site)
+                    self.process = open_tunnel(self.site, self.routes[self.index])
                     self.started = now
                 except OSError:
                     self.reconnect(now)
@@ -106,7 +128,10 @@ class Tunnel:
             return
         if now < self.next_check:
             return
+        from time import monotonic
+        start = monotonic()
         result = probe(candidate)
+        self.latency = round((monotonic()-start)*1000)
         if result == self.instance and self.process.poll() is None and public_url() == candidate:
             self.url = candidate
             self.failures = 0

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-defineProps<{ cover: string }>()
-// 同一张图集中的 12 个封面共享一次请求。用户照片单独读取。
-function position(value: string) {
-  const index = Number(value)
-  return { backgroundPosition: (index % 3) * 50 + '% ' + (Math.floor(index / 3) * 100) / 3 + '%' }
-}
+import { computed } from 'vue'
+const { cover, eager = false } = defineProps<{ cover: string; eager?: boolean }>()
+// Vite 只把文件地址放入脚本。浏览器根据视口决定何时下载每张图片。
+const presets = import.meta.glob<string>('./presets/*.webp', {
+  eager: true, import: 'default', query: '?url',
+})
+const src = computed(() => cover.length === 36 ? '/api/photos/' + cover
+  : presets['./presets/' + cover + '.webp'] ?? presets['./presets/0.webp'])
 </script>
 <template>
-  <img v-if="cover.length === 36" class="cover" :src="'/api/photos/' + cover" alt="商品照片" />
-  <div v-else class="cover preset" :style="position(cover)" role="img" aria-label="示例商品图片"></div>
+  <img class="cover" :src="src" :loading="eager ? 'eager' : 'lazy'" decoding="async"
+    :alt="cover.length === 36 ? '商品照片' : '示例商品图片'" />
 </template>

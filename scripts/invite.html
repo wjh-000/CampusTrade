@@ -18,7 +18,8 @@ input{padding:10px;background:#f6f8f7;width:100%;border:1px solid #d9e7de;border
 <div id="note" role="status">正在读取本机分享状态…</div>
 <main>
 <article id="public" hidden><h2>推荐 · 手机通用入口</h2>
-<p>同一 Wi-Fi 和异地都可用。免费服务可能较慢，若出现 No tunnel here，请等新码出现再扫。</p></article>
+<small id="line"></small>
+<p>网页资源由 CDN 加载。网址可能包含网络出口 IP，限受邀者使用。遇到失效地址请重新扫码。</p></article>
 <article id="lan" hidden><h2>局域网直连</h2>
 <p>仅在设备可互访时使用。若连接超时，先扫通用入口。也可让电脑连接手机热点，再重新启动分享。</p></article>
 </main>
@@ -61,6 +62,9 @@ function render() {
   const fresh = data.until > Date.now() && data.deadline > Date.now()
   for (const id of ids) show(id, fresh && data[id], data.qr?.includes(id))
   document.querySelector('#clock').textContent = fresh ? '截止 ' + data.expires : ''
+  document.querySelector('#line').textContent = data.public && fresh ?
+    (data.public.includes('.tunnelmole.') ? 'Tunnelmole' : 'localhost.run') +
+    ' · 最近一次探测 ' + data.latency + ' ms' : ''
   note.hidden = fresh && !!data.public
   note.textContent = !fresh ? '分享已停止或状态过期。请双击 share.cmd 启动。' :
     !data.lan ? '原网络不可用，请在新网络下重新启动分享。' :

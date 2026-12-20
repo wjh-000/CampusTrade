@@ -43,7 +43,7 @@ def pack(destination):
         for entry in include:
             source = root / entry
             for f in sorted(source.rglob('*')) if source.is_dir() else [source]:
-                if f.is_dir() or '__pycache__' in f.parts or f.name.startswith('.env') or f.is_symlink():
+                if f.is_dir() or 'node_modules' in f.parts or '__pycache__' in f.parts or f.name.startswith('.env') or f.is_symlink():
                     continue
                 output.write(f, 'CampusTrade/' + f.relative_to(root).as_posix())
     with ZipFile(temp) as check:

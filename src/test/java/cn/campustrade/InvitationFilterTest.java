@@ -32,6 +32,17 @@ class InvitationFilterTest {
         return res.getContentAsString();
     }
 
+    @Test void cacheOnlyFingerprintedAssets() throws Exception {
+        for (String path : new String[]{"/assets/app-abcd1234.js","/assets/private.js","/api/photos/x","/api/me","/"}) {
+            var req = new MockHttpServletRequest("GET",path);
+            req.setCookies(new Cookie("ct_access",key));
+            var res = new MockHttpServletResponse();
+            filter.doFilter(req,res,new MockFilterChain());
+            assertEquals(path.endsWith("abcd1234.js") ? "private, max-age=31536000, immutable" : "no-store",
+                    res.getHeader("Cache-Control"));
+        }
+    }
+
     @Test void inviteOnly() throws Exception {
         for (String path : new String[]{"/api/config","/api/auth/login","/ws/chat","/invite"}) {
             var res = new MockHttpServletResponse();

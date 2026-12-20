@@ -9,7 +9,7 @@ import shutil
 import socket
 import subprocess
 import time
-from tunnel import Tunnel, probe
+from tunnel import Tunnel, probe, available_routes
 from urllib.request import build_opener, ProxyHandler, Request
 from urllib.error import HTTPError
 
@@ -77,9 +77,9 @@ def write_atomic(path, content):
             time.sleep(.1)
 
 
-def publish(links, key, deadline, lan, public, enabled):
+def publish(links, key, deadline, lan, public, enabled, latency=None):
     for name, base in (('lan', lan), ('public', public)):
-        url = base + '/#' + key if base else None
+        url = base + ('/?cdn=1#' if name == 'public' else '/#') + key if base else None
         if links.get(name) == url:
             continue
         png = WORK / (name+'.png')
@@ -88,19 +88,21 @@ def publish(links, key, deadline, lan, public, enabled):
         if not url:
             continue
         links[name] = url
-        if shutil.which('node') and (ROOT/'web/node_modules/qrcode').is_dir():
+        qr = next((d/'node_modules/qrcode' for d in [ROOT/'tmp/line',ROOT/'web']
+                   if (d/'node_modules/qrcode').is_dir()), None)
+        if shutil.which('node') and qr:
             tmp = WORK / (name+'.new.png')
             try:
-                subprocess.run(['node','-e',"""const qr=require('./web/node_modules/qrcode')
+                subprocess.run(['node','-e',"""const qr=require(process.argv[2])
                     process.stdin.on('data',d=>qr.toFile(process.argv[1],d.toString(),{width:600}))""",
-                    str(tmp)],input=url.encode(),cwd=ROOT,timeout=10,check=True)
+                    str(tmp),str(qr)],input=url.encode(),cwd=ROOT,timeout=10,check=True)
                 tmp.replace(png)
             except (subprocess.SubprocessError, OSError):
                 tmp.unlink(missing_ok=True)
                 print('二维码生成失败，请复制完整链接。',flush=True)
         print(name, '已核验，打开 tmp/share/index.html 查看邀请',flush=True)
 
-    state = dict(links, enabled=enabled, deadline=int(deadline*1000),
+    state = dict(links, enabled=enabled, latency=latency, deadline=int(deadline*1000),
                  until=int((time.time()+45)*1000),
                  qr=[n for n in ('lan','public') if (WORK/(n+'.png')).exists()])
     write_atomic(WORK/'links.json',json.dumps(links,indent=2))
@@ -109,7 +111,8 @@ def publish(links, key, deadline, lan, public, enabled):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--public', action='store_true', help='同时启动 localhost.run 临时隧道')
+    parser.add_argument('--public', action='store_true', help='同时启动临时隧道')
+    parser.add_argument('--route',choices=['auto','tunnelmole','localhost'],default='auto')
     parser.add_argument('--ip', default=None)
     parser.add_argument('--minutes', type=int, default=240, choices=range(5, 481), metavar='5-480')
     args = parser.parse_args()
@@ -161,10 +164,12 @@ def main():
         instance = probe(site, 3)
         if not instance:
             raise SystemExit('未检测到新版分享服务，请重新构建 campus-trade.jar')
-        if args.public and shutil.which('ssh'):
-            tunnel = Tunnel(site, instance)
-        elif args.public:
-            print('未安装 OpenSSH 客户端，当前只开局域网。',flush=True)
+        if args.public:
+            routes = [r for r in available_routes() if args.route in ('auto', r)]
+            if routes:
+                tunnel = Tunnel(site, instance, routes)
+            else:
+                print('未安装指定线路客户端，当前只开局域网。', flush=True)
         last = None
         heartbeat = 0
         while time.time() < deadline and not (WORK/'stop').exists() and app.poll() is None:
@@ -177,7 +182,7 @@ def main():
                     tunnel.close()
             state = (site if local else None, tunnel.url if tunnel else None)
             if state != last or now >= heartbeat:
-                publish(links, key, deadline, *state, tunnel is not None)
+                publish(links, key, deadline, *state, tunnel is not None, tunnel.latency if tunnel else None)
                 last = state
                 heartbeat = now + 10
             time.sleep(2)

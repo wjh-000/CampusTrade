@@ -306,7 +306,7 @@ nav b {
   border-radius: 20px;
   overflow: hidden;
   background:
-    url(/campus.svg) no-repeat right bottom / auto 100%,
+    url(./campus.svg) no-repeat right bottom / auto 100%,
     linear-gradient(110deg, #e7eeff, #cadcff);
   display: flex;
   align-items: center;
@@ -434,11 +434,6 @@ article:hover {
   width: 100%;
   object-fit: cover;
   background: #eef2f9;
-}
-.preset {
-  background-image: url(/catalog.png);
-  background-size: 301% 402%;
-  background-repeat: no-repeat;
 }
 .tag {
   position: absolute;
@@ -888,3 +883,10 @@ summary {
 .profile-links .soft { padding: 6px; font-size: 14px; }
 .profile-links .red {grid-column: 3;}
 .record p {overflow-wrap:anywhere;white-space:pre-wrap;}
+
+.skeleton i { display:block; height:14px; width:84%; background:#e7edf5; border-radius:5px; margin:5px 0 12px }
+.skeleton i + i { width:42%; }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton .cover { animation:pulse 1.3s ease-in-out infinite alternate }
+  @keyframes pulse { to { background-color:#dce4f1 } }
+}

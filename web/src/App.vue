@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, reactive, watch } from 'vue'
+import { defineAsyncComponent, ref, onMounted, onUnmounted, reactive, watch } from 'vue'
 import {
   Bell,
   Heart,
@@ -14,17 +14,17 @@ import {
   X,
 } from 'lucide-vue-next'
 import { api, user, toast, message, clearSession, type Account } from './api'
-import Enrollment from './Enrollment.vue'
-import HelpDesk from './HelpDesk.vue'
+const Enrollment = defineAsyncComponent(() => import('./Enrollment.vue'))
+const HelpDesk = defineAsyncComponent(() => import('./HelpDesk.vue'))
 import Modal from './Modal.vue'
 import { campuses } from './api'
 import Market from './Market.vue'
-import Editor from './Editor.vue'
-import Board from './Board.vue'
-import ChatPanel from './ChatPanel.vue'
-import WalletPanel from './WalletPanel.vue'
-import Reports from './Reports.vue'
-import Reputation from './Reputation.vue'
+const Editor = defineAsyncComponent(() => import('./Editor.vue'))
+const Board = defineAsyncComponent(() => import('./Board.vue'))
+const ChatPanel = defineAsyncComponent(() => import('./ChatPanel.vue'))
+const WalletPanel = defineAsyncComponent(() => import('./WalletPanel.vue'))
+const Reports = defineAsyncComponent(() => import('./Reports.vue'))
+const Reputation = defineAsyncComponent(() => import('./Reputation.vue'))
 import { useChat } from './useChat'
 
 const view = ref('market')
@@ -49,7 +49,7 @@ watch(
   (text) => {
     window.clearTimeout(debounce)
     suggestions.value = []
-    if (text.trim())
+    if (text.trim() && text !== submitted.value)
       debounce = window.setTimeout(async () => {
         const result = await api<string[]>('/items/suggest?q=' + encodeURIComponent(text))
         if (query.value === text) suggestions.value = result
@@ -125,6 +125,7 @@ function go(target: string) {
   window.scrollTo(0, 0)
 }
 function search() {
+  window.clearTimeout(debounce)
   submitted.value = query.value.trim()
   go('market')
 }
@@ -200,10 +201,10 @@ watch(user, (value) => {
   }
 })
 onMounted(async () => {
-  config.value = await api<PublicConfig>('/config')
+  void api<PublicConfig>('/config').then(value => { config.value = value }).catch(() => {})
   if (sessionStorage.getItem('ct-token')) user.value = await api<Account>('/me')
   timer = window.setInterval(() => {
-    if (!document.hidden) refreshCount()
+    if (!document.hidden && user.value) refreshCount()
   }, 15000)
   refreshCount()
 })
@@ -214,7 +215,7 @@ onUnmounted(() => clearInterval(timer))
   <header>
     <div class="wrap topbar">
       <button class="brand" @click="home">
-        <img src="/mark.svg" alt="" />Campus<span>Trade</span>
+        <img src="./mark.svg" alt="" />Campus<span>Trade</span>
       </button>
       <form role="search" class="search" @submit.prevent="search">
         <Search /><input

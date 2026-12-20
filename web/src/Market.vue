@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { newRequestId } from './requestId'
-import { ref, reactive, onMounted, computed } from 'vue'
+import { defineAsyncComponent, ref, reactive, onMounted, computed } from 'vue'
 import {
   Heart,
   History,
@@ -41,17 +41,17 @@ import {
   type Page,
 } from './api'
 import ListState from './ListState.vue'
-import Showcase from './Showcase.vue'
-import Community from './Community.vue'
-import Graduation from './Graduation.vue'
-import Offers from './Offers.vue'
-import OfferEditor from './OfferEditor.vue'
+const Showcase = defineAsyncComponent(() => import('./Showcase.vue'))
+const Community = defineAsyncComponent(() => import('./Community.vue'))
+const Graduation = defineAsyncComponent(() => import('./Graduation.vue'))
+const Offers = defineAsyncComponent(() => import('./Offers.vue'))
+const OfferEditor = defineAsyncComponent(() => import('./OfferEditor.vue'))
 import Cover from './Cover.vue'
 import Carousel from './Carousel.vue'
 import Modal from './Modal.vue'
-import Editor from './Editor.vue'
+const Editor = defineAsyncComponent(() => import('./Editor.vue'))
 import Pager from './Pager.vue'
-import Reputation from './Reputation.vue'
+const Reputation = defineAsyncComponent(() => import('./Reputation.vue'))
 
 const {
   mode,
@@ -457,8 +457,11 @@ onMounted(() => {
     收藏不占库存。在售商品降价时，你会收到站内通知。
   </p>
   <template v-if="!standalone">
+    <div class="cards skeleton" v-if="loading" role="status" aria-label="正在加载商品">
+      <article v-for="n in 6" :key="n" aria-hidden="true"><div class="cover"></div><div class="copy"><i></i><i></i></div></article>
+    </div>
     <ListState
-      v-if="loading || failed || !page.rows.length"
+      v-else-if="failed || !page.rows.length"
       :loading="loading"
       :failed="failed"
       :empty="
@@ -472,13 +475,13 @@ onMounted(() => {
       ><PackageOpen
     /></ListState>
     <div class="cards" v-else>
-      <article v-for="row in page.rows" :key="row.id">
+      <article v-for="(row, index) in page.rows" :key="row.id">
         <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">
           <PackageOpen />{{ row.title }} · #{{ row.id }}
         </div>
         <button v-else class="product" @click="inspect(row)">
           <div class="image">
-            <Cover :cover="row.cover" /><span class="tag">{{
+            <Cover :cover="row.cover" :eager="index < 2" /><span class="tag">{{
               mode === 'favorites' ? '#' + row.id : qualities[row.quality]
             }}</span>
           </div>

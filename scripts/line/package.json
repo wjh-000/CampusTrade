@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "tunnelmole": "2.4.4"
+  },
+  "overrides": {
+    "toml": "5.0.1",
+    "multer": "2.5.0"
+  }
+}

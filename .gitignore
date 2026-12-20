@@ -3,6 +3,7 @@
 /campus-trade.jar
 *.class
 /web/node_modules/
+/scripts/line/node_modules/
 /web/dist/
 /web/.vite/
 /web/coverage/

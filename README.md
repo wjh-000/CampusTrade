@@ -6,6 +6,13 @@
 
 [快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/db/migration) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
 
+## 第十二阶段 · 异地访问加速
+
+双击 `share.cmd`，在电脑打开 `tmp/share/index.html`，扫描当前手机通用入口。首次使用需联网安装分享依赖。只使用临时测试资料，Tunnelmole 生成的域名可能包含网络出口 IP。结束时双击 `stop-share.cmd`。
+
+- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/b7fa1faabfb83dae1a16a132df7c5a25897f4f4f/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
+- [实测与局限](docs/05-验收与接口.md#第十二阶段公网测速) · [启动及发布说明](docs/运行与部署.md#第十二阶段公网加速)。三轮手机宽度浏览器首张商品卡可见的中位数为 3.37 秒。免费线路可能波动，当前电脑需在线。
+
 ## 第十一阶段 · 受邀体验
 
 [手机与电脑访问指南](docs/运行与部署.md#受邀体验)。运行 `python scripts/share.py` 开启局域网体验，加 `--public` 同时申请临时 HTTPS 网址。使用独立内存库，默认四小时结束，数据不保留。邀请链接和二维码只提供给受邀者，不提交仓库。原本机版继续独立运行。

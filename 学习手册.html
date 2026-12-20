@@ -1057,6 +1057,8 @@ cd CampusTrade
 <p>一位同学用电脑发布教材，另一位同学用手机打开邀请链接，注册自己的账号并下单。两台设备连接同一个临时市场。首次进入就能看见样例商品，内置账号由系统保留，想演示完整接单流程要用自己新发布的商品。关闭分享时所有新交易一起清空。</p>
 <h3>扫码遇到超时怎么办</h3>
 <p>打开电脑上的邀请页，优先扫“手机通用入口”。这个入口走公网，同一 Wi-Fi 下也能尝试。局域网直连需要两台设备可以互访。旧二维码不会自己变成新网址，免费隧道断开或换址后，请回到邀请页重新扫码。</p>
+<h2>第十二阶段 · 手机如何加载网页</h2>
+<p>扫码通过验证后，浏览器从 CDN（分布在不同地区的文件服务）下载网页程序、样式和示例图，从电脑查询模拟交易的库存。这样可以让大部分网页文件绕过受限的隧道。后端负责下单和私信，电脑仍要保持开机。如加载较慢，点击“切换到原站资源”。</p>
 </article><article id="part2"><h1>02 全部知识点与技巧拆解</h1>
 <p>阅读建议：先按“请求从哪里来、谁判断、写入哪里、失败如何恢复”读一遍，再拿源码对照。文中的 <code>类名.方法名</code> 可以用编辑器全局搜索定位。范围是本项目自己写的业务、前端、测试和交付脚本。框架底层、自动生成的 Maven Wrapper、锁文件中的传递依赖不逐行展开。</p>
 <h2>1. Java 17 语法和对象</h2>
@@ -1441,7 +1443,7 @@ WHERE id=#{id} AND status='ACTIVE' AND price=#{price} AND stock&gt;=#{qty}
 <li><code>ImageIO.createImageInputStream</code> → <code>getImageReaders</code> → <code>getFormatName/getWidth/getHeight</code>，先判断 JPEG 或 PNG，再检查不超过 1200 万像素。用 long 乘宽高避免 int 溢出。只看文件名后缀无法确认真实格式。</li>
 <li><code>reader.read(0)</code> 读首帧，<code>ImageIO.write</code> 重新编码，<code>ByteArrayOutputStream.toByteArray</code> 取结果，写库前再次限制为 500 万字节。<code>dispose</code> 和资源块负责释放。较大的照片可能超限或需要先压缩。</li>
 <li><code>MEDIUMBLOB</code> 是可存放二进制内容的数据库列。商品表只存图片编号，普通搜索不带图片字节。上传时记 owner_id，保存商品时验证图片归属。照片链接公开，避免上传隐私图片。未提交表单的孤立图片尚未清理。</li>
-<li>示例图编号 0–11，对应 <code>catalog.png</code> 的三列四行。<code>Cover.vue</code> 用余数和整除算出位置。真实图片使用 UUID 走 <code>GET /api/photos/{id}</code>。对象存储、缩略图和独立图像处理服务是规模增大后的选项。</li>
+<li>示例图编号 0–11，对应 <code>catalog.png</code> 的三列四行。<code>Cover.vue</code> 现在读取拆好的独立 WebP 文件，原图集保留在测试目录。真实图片使用 UUID 走 <code>GET /api/photos/{id}</code>。对象存储、缩略图和独立图像处理服务是规模增大后的选项。</li>
 </ul>
 <h2>8. Vue 3、TypeScript 与浏览器</h2>
 <table>
@@ -3920,6 +3922,15 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <h2>76 · 识别失效隧道</h2>
 <p>SSH 是建立加密连接的工具。它的进程仍在运行时，第三方网站也可能已经换址。程序为每次 Java 启动生成公开的随机编号，先在本机读取，再通过 HTTPS 访问同一个检查接口。两端编号一致才显示公网邀请。失败时会撤码，重复失败再按逐步延长的间隔重试。这种延长等待时间的方式叫退避，可以避免频繁重连。</p>
 <p>脚本用临时文件写完后再替换旧状态，避免浏览器只读到一半内容。Windows 上脚本直接管理实际的 Java 进程，防止只关掉启动器后端口仍被占用。</p>
+<h2>77 · 前端按需加载和缓存</h2>
+<ul>
+<li><code>defineAsyncComponent</code> 配合 <code>import()</code> 让订单、钱包等功能打开时再加载。<code>import.meta.glob</code> 生成商品图编号与网址的映射，前两张优先加载，其余图片用 <code>loading=&quot;lazy&quot;</code> 交给浏览器按需加载。骨架屏会在等待期间占好位置。</li>
+<li>WebP 是网页图片格式。旧 PNG 只作测试和构建素材。用户上传的照片仍走受保护的接口。</li>
+<li>Vite 在文件名里加入内容指纹，内容变化后网址会变化。<code>immutable</code> 让静态文件在有效期内重复使用。<code>no-store</code> 禁止缓存，适用于订单、钱包、邀请和用户图片。</li>
+<li><code>AbortController</code> 可以终止超时的前端请求。GET 读取遇网络中断或 502、503、504 时可重试一次。Map 合并同一会话内同时进行的重复搜索建议请求。写入超时只表示没有收到结果，不能据此认定事务失败。</li>
+</ul>
+<h2>78 · CDN 独立发布与线路恢复</h2>
+<p>CDN 按完整提交号定位资源。登录和业务接口保持同源。邀请 Cookie 与 JWT 无需交给 CDN。ShareEntry 只接受配置里的固定版本。加载失败回到原站，避免反复切换。relay.cjs 通过只在本机监听的随机端口转发到体验服务。临时隧道失效时重新连接，旧二维码无法自动指向新地址。</p>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
 <p>共 284 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
@@ -4256,19 +4267,25 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>287　追问，拿到邀请链接就能替别人下单吗？</summary><p>邀请只控制进入站点，订单接口仍检查登录令牌和用户权限。链接本身可以被转发，分享范围无法靠链接永久限制。结束进程会清空体验数据，再开时重新生成邀请。</p>
 </details><details><summary>288　为什么隧道进程还在，手机却提示 No tunnel here？</summary><p>域名可能轮换，连接也可能因闲置被关闭。我会检查公网返回的运行编号是否属于当前实例，再决定是否展示二维码。丢失连接后先撤下旧入口，再自动重连。即使新地址可用，早先发出的二维码也不会变化。</p>
 </details><details><summary>289　同一 Wi-Fi 下访问超时，怎么定位？</summary><p>我先查服务实际监听的地址和端口，再看 Windows 入站规则和手机的本地网络权限。如果电脑能访问但手机超时，我会换手机热点验证设备是否能互访。校园网络可能做了隔离，此时可选择已经核验过的 HTTPS 邀请入口。</p>
+</details><details><summary>290　怎么确定瓶颈在公网线路？</summary><p>同一份商品列表在本机约 19 毫秒，旧公网约 3.87 秒。压缩后的脚本只有 72 KB，下载却用了 56 秒，日志还有限速提示。因此我先换线路，同时拆出静态资源。</p>
+</details><details><summary>291　如何减小首屏体积？</summary><p>我把 2.49 MB 的图集拆成 12 个 WebP，合计约 192 KB。前两张优先加载，其余由浏览器按需请求。订单和钱包等模块点开时再下载。</p>
+</details><details><summary>292　哪些文件可以放到 CDN？</summary><p>公开且可复用的脚本、样式和示例图片可以长期缓存。邀请、登录令牌、用户照片和交易数据留在业务站点。我保留了与接口同源的入口页，减少跨域认证问题。</p>
+</details><details><summary>293　为什么查询可以重试，提交订单不能直接重试？</summary><p>写入超时时，数据库可能已经提交了订单。未经核实再次发起有重复下单风险。我先提示核对状态，再结合原请求号处理。</p>
+</details><details><summary>294　怎么向面试官描述性能数据？</summary><p>我会说明浏览器宽度、测试次数和波动范围。三轮打开邀请到商品卡可见的中位数是 3.37 秒。独立下载脚本也碰到过二十多秒的慢请求，不能承诺所有人都能三秒打开。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
-<h2>1 分钟 · 第十一阶段快速介绍</h2>
+<h2>1 分钟 · 第十二阶段快速介绍</h2>
 <p>我做的 CampusTrade 是一个校园二手交易平台，用 Java 17、Spring Boot、Vue 和 MySQL 实现。买家可以按预算搜索、和卖家议价，预订后用取货码当面交接。</p>
 <p>我重点做了两件事。第一是交易可靠性。秒杀先用 Redis 脚本检查资格，数据库再扣库存。卖家上新时，商品和通知任务一起保存，后台通过 RabbitMQ 发送。如果重复收到消息，会核对任务是否已经完成。</p>
-<p>第二是可验证性。我增加了库存和钱包核对、管理操作审计、浏览器回归和小规模压力测试。管理员可以查看异常、按日期统计退款和导出报表。我还把多人体验放进独立的临时库，手机和电脑可以扫码模拟交易，失效入口会自动撤下。</p>
-<h2>3 分钟 · 第十一阶段深入介绍</h2>
+<p>第二是可验证性。我增加了库存和钱包核对、管理操作审计、浏览器回归和小规模压力测试。管理员可以查看异常、按日期统计退款和导出报表。异地体验时，我把公开资源放到 CDN，交易仍走后端。三轮手机尺寸测试里，看到商品的中位时间为 3.37 秒。</p>
+<h2>3 分钟 · 第十二阶段深入介绍</h2>
 <p>我做的是 CampusTrade，主要解决校园二手交易里找东西难、谈好价容易被别人先买走、面交责任不清楚的问题。我把交易拆成搜索、议价、下单、接单、面交、收货和售后几个环节。</p>
 <p>比如一位同学想买三百元以内的耳机。搜索时系统提取价格上限和关键词。扩展环境由 Elasticsearch 根据商品名称和描述计算相关程度，数据库再核对库存和卖家状态。买家可以看看卖家的信用，报一个自己能接受的价格。协议谈妥之后，真正下单才占库存，结算的金额从服务端读取。</p>
 <p>项目用 Java 17、Spring Boot、MySQL 和 Vue。并发方面，以秒杀为例，Redis 的 Lua 脚本把检查用户、判断余量和预扣名额放在一次操作里。之后数据库仍要验证活动、资格和库存。原请求号能找回原订单，取消时要释放资格，数据库回滚时也要处理预扣记录。</p>
 <p>另一个重点是异步通知。最初每次发布都同步计算关注者和求购者。扩展部署里，发布商品时只在同一个事务里额外写一条任务。后台通过 RabbitMQ 投递任务号，消费者锁住任务，生成通知并删除记录。若消息重复投递，已删除的任务不会再执行。若后台断线，未处理的记录到期可以重试。这里允许短暂的通知延迟。</p>
 <p>面交时可启用五分钟有效的动态取货码，卖家核验后买家再确认收货。管理员能查看超时订单和售后。管理后台提供带日期范围的退款统计、账号批量处理和操作审计，还会定期比较库存与订单、钱包与流水。发现异常只报告，便于先查清原因。</p>
 <p>为了让别人体验，我把共享服务与自己的演示库隔离。受邀者用自己的账号交易，无法使用本机演示的管理员入口。公网隧道曾因空闲超时退出，我增加了服务编号核验与断线重连，避免长期展示已失效的二维码。测试时还发现普通局域网网页不能依赖 randomUUID，所以我换成了兼容的随机编号生成方式，实际验证了小屏下单和大屏接单。</p>
+<p>旧线路传输压缩后的首页脚本就用了五十多秒。我换了隧道，把公开资源独立发布到 CDN，拆分了示例图片和功能模块，还验证了 CDN 断开时仍能使用内置网页。三轮手机尺寸测试中，首次看到商品的中位时间约 3.37 秒。</p>
 <p>验证时我做了并发测试、浏览器回归和旧库升级演练。用 k6 模拟四位用户争一个秒杀名额，检查结果只有一次成功，实际剩余库存也符合预期。我保留了新旧版本数据，包括延迟变慢的指标。这是一次正确性和短时性能实验，不能代表真实校园高峰流量。以后我会用更大的独立数据集继续测量。</p>
 <h2>第七至第十阶段现场演示</h2>
 <p>搜索“300 元以内的耳机”，打开卖家主页。再用管理员展示自定义时间报表、交易核对和操作审计。面试官追问时，打开 <code>QueueWorker.consume</code> 解释重复投递，打开 <code>FlashGate</code> 解释预扣和回滚。最后展示第 05 章实测表格，区分 H2 与容器环境。</p>
@@ -7216,6 +7233,90 @@ git ls-remote origin refs/heads/main
 <h3>分享恢复测试</h3>
 <p>本轮 269 项 Java 测试通过。另有 4 项 Python 故障测试，覆盖域名轮换、运行编号不一致、隧道假在线、链接和图片撤销。复测时注意区分同一台电脑的手机尺寸浏览器和真正从另一台设备发起的无线访问。</p>
 <p>实测主动关闭本次匿名 SSH 隧道，脚本在 17 秒内撤下过期码、重新连接、核验新网址并生成二维码。分别解码局域网与公网 PNG，内容与邀请页面一致。两个浏览器会话使用恢复后的邀请完成局域网卖家发布、公网买家注册下单和卖家接单。一次公网首次页面加载约一分钟，免费服务未提供固定时延保证。</p>
+<h2>第十二阶段公网测速</h2>
+<p>同一电脑、Edge 浏览器、390 像素宽度，三个独立浏览器会话。每轮从打开完整邀请链接开始计时，包含邀请校验和页面跳转。首图以浏览器成功解码为准。刷新沿用本轮会话。模拟 CDN 故障时在新会话拦截相应域名，检查网页能否自动使用本机文件。单位为秒。</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th style="text-align:right">第一轮</th>
+<th style="text-align:right">第二轮</th>
+<th style="text-align:right">第三轮</th>
+<th style="text-align:right">中位数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>公网首次显示商品卡</td>
+<td style="text-align:right">3.372</td>
+<td style="text-align:right">2.738</td>
+<td style="text-align:right">6.555</td>
+<td style="text-align:right">3.372</td>
+</tr>
+<tr>
+<td>公网首图解码完成</td>
+<td style="text-align:right">3.492</td>
+<td style="text-align:right">3.035</td>
+<td style="text-align:right">6.576</td>
+<td style="text-align:right">3.492</td>
+</tr>
+<tr>
+<td>刷新后商品可见</td>
+<td style="text-align:right">1.330</td>
+<td style="text-align:right">2.023</td>
+<td style="text-align:right">1.357</td>
+<td style="text-align:right">1.357</td>
+</tr>
+<tr>
+<td>CDN 被拦截后商品可见</td>
+<td style="text-align:right">4.935</td>
+<td style="text-align:right">6.934</td>
+<td style="text-align:right">5.208</td>
+<td style="text-align:right">5.208</td>
+</tr>
+<tr>
+<td>本机访问局域网地址</td>
+<td style="text-align:right">0.157</td>
+<td style="text-align:right">0.132</td>
+<td style="text-align:right">0.130</td>
+<td style="text-align:right">0.132</td>
+</tr>
+</tbody>
+</table>
+<p>独立下载对比使用同一机器上的 Python HTTP 客户端，启用 gzip。两次可比的是单个请求的总时间，包含建连。旧版走 localhost.run，新版商品接口走 Tunnelmole，脚本走 jsDelivr。以下各为单次结果，资源和线路同时发生变化，无法单独归因。</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th style="text-align:right">原版</th>
+<th style="text-align:right">第十二阶段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>公网商品列表请求</td>
+<td style="text-align:right">3.871 秒</td>
+<td style="text-align:right">1.099 秒</td>
+</tr>
+<tr>
+<td>首页脚本压缩字节数</td>
+<td style="text-align:right">72,138</td>
+<td style="text-align:right">47,561</td>
+</tr>
+<tr>
+<td>首页脚本独立下载</td>
+<td style="text-align:right">56.547 秒</td>
+<td style="text-align:right">22.770 秒</td>
+</tr>
+<tr>
+<td>12 张示例图合计</td>
+<td style="text-align:right">2,487,867 字节</td>
+<td style="text-align:right">191,742 字节</td>
+</tr>
+</tbody>
+</table>
+<p>新版独立下载脚本时约 20.79 秒才等到响应头。三次浏览器加载入口脚本分别约 0.70、0.45、0.38 秒。独立客户端与浏览器网络环境不同，不能把旧脚本下载时间直接与新商品显示时间比较。3.37 秒不是所有手机的保证。</p>
+<p><strong>复现</strong>　按部署文档启动当前分享，确保公网入口已显示，并按项目的浏览器测试说明准备 playwright-core 和 Edge。运行 <code>node scripts/speed.cjs</code> 只读测速。运行 <code>node scripts/share-test.cjs --public</code> 会生成两位临时用户和测试订单。本轮完成 271 项 Java 测试、5 项分享脚本测试、6 组本机浏览器回归，另通过公网注册下单与局域网卖家接单，验证全部 46 份静态资源与 CDN 内容一致。</p>
 </article><article id="part6"><h1>06 工程化迭代记录</h1>
 <h2>首版已交付</h2>
 <p>版本 1.0.0，包含七个业务模块、预编译包、运行说明、前端、后端、数据库脚本、测试、Docker 部署文件和四份学习材料。基线的测试与已知限制见第 05 章。后续记录以这里最新的轮次为准。</p>
@@ -8352,4 +8453,10 @@ examples = {
 <p>新增 InvitationFilter、分享脚本与邀请测试。Bootstrap 随机化分享环境内置密码，AccountController 隐藏快捷登录。五个前端组件使用 requestId.ts 兼容 HTTP。脚本、源码与说明纳入离线包，临时入口、隧道程序和用户数据不进入版本库。新增考点见第 75 节及第 285–287 题。</p>
 <h3>第十一阶段修复 · 隧道超时与局域网排查</h3>
 <p>旧会话的 SSH 日志显示空闲超时，邀请页仍保留了失效网址。InvitationFilter 增加无凭据的运行编号检查。tunnel.py 和 share.py 增加出口验证、断线重连、实际 JVM 管理和无线网卡选择。invite.html 自动更新当前二维码，状态过期时隐藏入口。故障测试见 test_share.py，面试题见第 288、289 题。</p>
+<h2>第十二阶段 · 异地访问加速</h2>
+<ul>
+<li><code>web/src/Cover.vue</code>、<code>presets</code> 与 <code>scripts/build-covers.cjs</code> 拆分封面并按需加载。<code>App.vue</code>、<code>Market.vue</code> 延后加载非首屏功能。<code>api.ts</code> 区分读写超时。</li>
+<li><code>scripts/publish-ui.py</code> 只发布构建后的公开资源。<code>ShareEntry</code> 和 <code>web-cdn.properties</code> 选择相符的静态版本。<code>InvitationFilter</code> 仍保护交易接口。</li>
+<li><code>share.cmd</code>、<code>scripts/relay.cjs</code>、<code>scripts/tunnel.py</code> 增加新线路与原线路回退。<code>scripts/speed.cjs</code> 验证 CDN 成功与失败两种路径。完整数据见第五章，第 77–78 节讲实现，第 290–294 题讲面试追问。</li>
+</ul>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>

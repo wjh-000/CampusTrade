@@ -28,7 +28,7 @@ function swipe(event: TouchEvent) {
       @touchstart.passive="touch = $event.touches[0].clientX"
       @touchend.passive="swipe"
     >
-      <Cover :cover="images[index]" />
+      <Cover :cover="images[index]" eager />
       <template v-if="images.length > 1">
         <button aria-label="上一张" @click="move(-1)"><ChevronLeft /></button>
         <button aria-label="下一张" @click="move(1)"><ChevronRight /></button>

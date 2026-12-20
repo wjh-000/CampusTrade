@@ -130,25 +130,50 @@ export function clearSession() {
   user.value = undefined
 }
 
-// 页面只处理业务数据。失效会话、网络异常和统一错误提示在此集中处理。
-export async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
-  const headers = new Headers()
+// 仅合并同一会话正在进行的读请求。拿到结果后立即释放，不缓存库存或用户数据。
+const pending = new Map<string, Promise<unknown>>()
+export function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
   const token = sessionStorage.getItem('ct-token')
+  if (method !== 'GET' || !path.startsWith('/items/suggest?')) return request<T>(path, method, data, token)
+  const key = JSON.stringify([token, path])
+  const active = pending.get(key)
+  if (active) return active as Promise<T>
+  const task = request<T>(path, method, data, token).finally(() => pending.delete(key))
+  pending.set(key, task)
+  return task
+}
+
+async function request<T>(path: string, method: string, data: unknown, token: string | null): Promise<T> {
+  const headers = new Headers()
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (data && !(data instanceof FormData)) headers.set('Content-Type', 'application/json')
-  try {
-    const res = await fetch('/api' + path, {
-      method,
-      headers,
-      body: data instanceof FormData ? data : JSON.stringify(data),
-    })
-    if (res.status === 401 && token && sessionStorage.getItem('ct-token') === token) clearSession()
-    const result = await res.json()
-    if (!res.ok) throw new Error(result.message || '请求失败')
-    return result.data as T
-  } catch (e) {
-    toast(e instanceof TypeError ? '网络异常，请稍后重试' : (e as Error).message)
-    throw e
+  const read = method === 'GET'
+  // 写入超时不代表事务失败。注册、下单与支付等请求绝不自动重放。
+  for (let attempt = 0; ; attempt++) {
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), read ? 15000 : 45000)
+    try {
+      const res = await fetch('/api' + path, {
+        method, headers, signal: controller.signal,
+        body: data instanceof FormData ? data : JSON.stringify(data),
+      })
+      if (res.status === 401 && token && sessionStorage.getItem('ct-token') === token) clearSession()
+      if ([502, 503, 504].includes(res.status)) throw new TypeError('gateway')
+      const result = await res.json()
+      if (!res.ok) throw new Error(result.message || '请求失败')
+      return result.data as T
+    } catch (e) {
+      const interrupted = e instanceof TypeError || controller.signal.aborted
+      if (read && interrupted && attempt === 0 && token === sessionStorage.getItem('ct-token')) {
+        await new Promise(resolve => setTimeout(resolve, 450))
+        if (token === sessionStorage.getItem('ct-token')) continue
+      }
+      if (interrupted) toast(read ? '网络较慢，请重试' : '未收到确认，请刷新核对结果后再操作')
+      else toast(e instanceof SyntaxError ? '连接已失效，请重新扫码' : (e as Error).message)
+      throw e
+    } finally {
+      window.clearTimeout(timer)
+    }
   }
 }
 

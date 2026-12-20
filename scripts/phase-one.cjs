@@ -50,7 +50,7 @@ async function main() {
     await s.getByLabel('售价（元）').fill('56')
     await s.getByLabel('面交地点').fill('东门')
     await s.getByLabel('商品描述').fill('有两张照片，支持当面验货。')
-    const picture = path.resolve(__dirname, '../web/public/catalog.png')
+    const picture = path.resolve(__dirname, 'fixtures/catalog.png')
     await s.locator('input[type=file]').setInputFiles([picture, picture])
     await button(s, '设为封面').click()
     await button(s, '确认发布').click()

@@ -4,11 +4,28 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#3155e8" />
-    <link rel="icon" href="/mark.svg" />
+    <link rel="icon" href="/src/mark.svg" />
     <title>CampusTrade · 校园闲置市集</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div style="margin:20vh auto;text-align:center;font:16px/2 system-ui;color:#58667a">
+        <strong style="color:#3155e8;font-size:24px">CampusTrade</strong><br>正在打开校园市集…
+        <p><a href="?local=1" style="color:#3155e8">加载较慢？切换到原站资源</a></p>
+      </div>
+    </div>
+    <script>
+      // CDN 不可达时，回到同一服务的内置前端。只自动切换一次。
+      const local = () => {
+        if (!location.search.includes('local=1') && document.querySelector('script[src^="https://"]'))
+          location.replace('/?local=1')
+      }
+      window.addEventListener('error', e => {
+        if (e.target?.matches?.('script[src^="https://"],link[rel=stylesheet][href^="https://"]')) local()
+      }, true)
+      window.addEventListener('vite:preloadError', local)
+      setTimeout(() => { if (!document.querySelector('#app[data-v-app]')) local() }, 15000)
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

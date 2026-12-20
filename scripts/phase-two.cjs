@@ -84,7 +84,7 @@ async function main() {
     await b.getByLabel('申请原因').fill('右耳无法正常播放')
     await b
       .locator('input[type=file]')
-      .setInputFiles(path.resolve(__dirname, '../web/public/catalog.png'))
+      .setInputFiles(path.resolve(__dirname, 'fixtures/catalog.png'))
     await click(b, '提交申请')
     await waitText(b, '结算暂停')
     await click(s, '刷新')

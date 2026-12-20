@@ -10,12 +10,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.regex.Pattern;
 
 /** 临时体验专用。邀请仅用于进入站点，交易仍需注册并使用自己的 JWT。 */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 5)
 @ConditionalOnProperty(name="trade.invited", havingValue="true")
 public class InvitationFilter extends OncePerRequestFilter {
+    private static final Pattern HASHED = Pattern.compile("/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\\.(?:js|css|svg|webp)");
     private final String key;
     // 每次启动各不相同。公开探针只用于比对进程身份，不包含邀请密钥或用户信息。
     private final String instance = java.util.UUID.randomUUID().toString();
@@ -54,6 +56,9 @@ public class InvitationFilter extends OncePerRequestFilter {
                 res.setStatus(403);
                 return;
             }
+            // 仅缓存 Vite 带内容指纹的静态资源。认证、API 和用户照片都继续 no-store。
+            if ("GET".equals(req.getMethod()) && HASHED.matcher(path).matches())
+                res.setHeader("Cache-Control","private, max-age=31536000, immutable");
             chain.doFilter(req,res);
             return;
         }
@@ -77,7 +82,7 @@ public class InvitationFilter extends OncePerRequestFilter {
             if (/^[a-f0-9]{48}$/.test(key)) {
               document.querySelector('#tip').textContent = '正在验证邀请…'
               fetch('/invite', {method:'POST',headers:{'X-Invite':key}})
-                .then(r => { if (r.ok) location.replace('/'); else throw Error() })
+                .then(r => { if (r.ok) location.replace(location.protocol === 'https:' ? '/?cdn=1' : '/'); else throw Error() })
                 .catch(() => document.querySelector('#tip').textContent = '邀请无效或连接中断，请重新扫码。')
             }
             </script></body></html>

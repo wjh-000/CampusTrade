@@ -70,6 +70,18 @@ class SharingTest(unittest.TestCase):
         t.update(31)
         self.assertEqual(launch.call_count,2)
 
+    @patch('tunnel.open_tunnel')
+    def test_switch_to_fallback(self, launch):
+        log = self.root/'tunnel.log'
+        log.write_text('CampusTrade route https://example.tunnelmole.net\n')
+        self.assertEqual(tunnel.public_url(),'https://example.tunnelmole.net')
+        launch.return_value.poll.return_value = 1
+        t = tunnel.Tunnel('http://local','id',['tunnelmole','localhost'])
+        t.update(0)
+        t.update(1)
+        t.update(7)
+        launch.assert_called_with('http://local','localhost')
+
     @patch('share.shutil.which',return_value=None)
     def test_revoke(self, _):
         links = {'expires':'later'}
