@@ -27,6 +27,7 @@ interface Suggestion {
   low: number
   high: number
   samples: number
+  soldSamples: number
 }
 const suggestion = ref<Suggestion>()
 const writing = ref(false)
@@ -79,11 +80,32 @@ async function upload(event: Event) {
     for (const file of files) {
       const data = new FormData()
       data.append('file', file)
-      add(await api<string>('/photos', 'POST', data))
+      uploaded.value = await api<string>('/photos', 'POST', data)
+      visual.value = undefined
+      add(uploaded.value)
     }
   } finally {
     busy.value = false
   }
+}
+type Draft = { title: string; category: string; description: string; source: string }
+const visual = ref<Draft>()
+const uploaded = ref('')
+async function recognize() {
+  if (!uploaded.value || busy.value) return
+  busy.value = true
+  try {
+    visual.value = await api<Draft>('/assistant/vision?photoId=' + uploaded.value, 'POST')
+    if (!visual.value) toast('暂无相似实拍样本，请手动填写或配置本机视觉模型')
+  } finally {
+    busy.value = false
+  }
+}
+function adopt() {
+  if (!visual.value) return
+  const { title, category, description } = visual.value
+  Object.assign(form, { title, category, description })
+  visual.value = undefined
 }
 async function submit() {
   if (busy.value) return
@@ -167,10 +189,10 @@ async function submit() {
           <template v-if="suggestion.estimate !== null">
             <b>参考价 ¥{{ money(suggestion.estimate) }}</b>
             <small
-              >来自 {{ suggestion.samples }} 位其他卖家的相似在售价，范围 ¥{{
-                money(suggestion.low)
-              }}
-              至 ¥{{ money(suggestion.high) }}。样本有限，不代表实际成交价。</small
+              >来自 {{ suggestion.samples }} 位其他卖家，其中 {{ suggestion.soldSamples }} 份为近 90
+              天成交，其余为在售价，范围 ¥{{ money(suggestion.low) }} 至 ¥{{
+                money(suggestion.high)
+              }}。样本有限，不代表实际成交价。</small
             >
             <button type="button" class="link" @click="form.price = suggestion.estimate">
               使用参考价
@@ -180,6 +202,17 @@ async function submit() {
           <button type="button" class="link" @click="form.description = suggestion.draft">
             采用草稿
           </button>
+        </template>
+      </div>
+      <div v-if="uploaded && images.includes(uploaded)" class="stack assistant">
+        <button class="soft" type="button" :disabled="busy" @click="recognize">
+          识别最近上传的照片
+        </button>
+        <template v-if="visual">
+          <b>{{ visual.source }} · {{ categories[visual.category] }} · {{ visual.title }}</b>
+          <p>{{ visual.description }}</p>
+          <small>请核对物品名称与成色，采用后可编辑。</small>
+          <button class="link" type="button" @click="adopt">采用图片建议</button>
         </template>
       </div>
       <div class="row">

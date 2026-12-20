@@ -42,6 +42,48 @@ const headings: Record<string, string> = {
   help: '校园助手',
 }
 const modal = ref('')
+const suggestions = ref<string[]>([])
+let debounce = 0
+watch(
+  () => query.value,
+  (text) => {
+    window.clearTimeout(debounce)
+    suggestions.value = []
+    if (text.trim())
+      debounce = window.setTimeout(async () => {
+        const result = await api<string[]>('/items/suggest?q=' + encodeURIComponent(text))
+        if (query.value === text) suggestions.value = result
+      }, 240)
+  },
+)
+const avatar = ref('')
+let avatarRevision = 0
+async function refreshAvatar() {
+  const id = ++avatarRevision
+  URL.revokeObjectURL(avatar.value)
+  avatar.value = ''
+  if (!user.value) return
+  const res = await fetch('/api/me/avatar', {
+    headers: { Authorization: 'Bearer ' + sessionStorage.getItem('ct-token') },
+    cache: 'no-store',
+  })
+  if (res.status === 200) {
+    const blob = await res.blob()
+    if (id === avatarRevision) avatar.value = URL.createObjectURL(blob)
+  }
+}
+async function uploadAvatar(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  input.value = ''
+  const data = new FormData()
+  data.append('file', file)
+  await api('/me/avatar', 'POST', data)
+  await refreshAvatar()
+  toast('头像已更新')
+}
+watch(() => user.value?.id, refreshAvatar)
 const query = ref('')
 const submitted = ref('')
 const revision = ref(0)
@@ -177,10 +219,14 @@ onUnmounted(() => clearInterval(timer))
       <form role="search" class="search" @submit.prevent="search">
         <Search /><input
           v-model="query"
-          placeholder="搜索校园好物"
+          list="suggestions"
+          placeholder="试试 300 元以内的耳机"
           maxlength="64"
           aria-label="搜索商品"
         />
+        <datalist id="suggestions">
+          <option v-for="s in suggestions" :key="s" :value="s" />
+        </datalist>
         <button v-if="query" class="icon" type="button" @click="home" aria-label="清除搜索">
           <X />
         </button>
@@ -202,7 +248,13 @@ onUnmounted(() => clearInterval(timer))
         </button>
         <button v-if="user?.roleName === 'ADMIN'" @click="go('admin')"><ShieldCheck />管理</button>
         <button class="account" @click="openAccount">
-          <i v-if="user">{{ user.nickname[0] }}</i
+          <i v-if="user"
+            ><img
+              v-if="avatar"
+              :src="avatar"
+              alt="我的头像"
+              style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover"
+            /><template v-else>{{ user.nickname[0] }}</template></i
           ><UserRound v-else /> <span>{{ user?.nickname || '登录' }}</span>
         </button>
       </nav>
@@ -314,6 +366,12 @@ onUnmounted(() => clearInterval(timer))
             :autocomplete="modal === 'login' ? 'current-password' : 'new-password'"
         /></label>
       </template>
+      <label v-if="modal === 'profile'"
+        >更新头像（选图后自动保存）<input
+          type="file"
+          accept="image/jpeg,image/png"
+          @change="uploadAvatar"
+      /></label>
       <template v-if="modal !== 'login'">
         <label>昵称<input v-model.trim="credentials.nickname" maxlength="32" required /></label>
         <label

@@ -23,6 +23,7 @@ public class OrderService {
     private final WalletService wallet;
     private final PromotionService promotions;
     private final GraduationService graduation;
+    private final cn.campustrade.ops.Delivery delivery;
     private final long ttl;
     private final Bargains bids;
     private final Handover handover;
@@ -31,7 +32,8 @@ public class OrderService {
     public OrderService(AccountMapper users, TradeOrderMapper orders, ItemMapper items,
                         NoticeMapper notices, MarketCache cache, OrderTiming timing, WalletService wallet,
                         PromotionService promotions, GraduationService graduation, Bargains bids,
-                        Handover handover, cn.campustrade.catalog.WaitList waiting) {
+                        Handover handover, cn.campustrade.catalog.WaitList waiting, cn.campustrade.ops.Delivery delivery) {
+        this.delivery = delivery;
         this.bids = bids;
         this.handover = handover;
         this.waiting = waiting;
@@ -69,6 +71,7 @@ public class OrderService {
             }
             return prior;
         }
+        promotions.preflight(req.promotionId,buyer);
         // 锁住将被快照的那一行，避免同价编辑导致名称、地点与扣减时不一致。
         Item item = items.lock(req.itemId);
         if (item == null || !"ACTIVE".equals(item.status)) throw Problem.missing();
@@ -98,6 +101,8 @@ public class OrderService {
         }
         Promotion rule = promotions.apply(order, req.promotionId);
         orders.insert(order);
+        delivery.expiry(order);
+        items.snapshot(order.id,item);
         promotions.bind(order, rule);
         if (req.bidId != null) bids.bind(order.id,req.bidId);
         announce(order, "已下单，等待卖家接单");
@@ -128,6 +133,7 @@ public class OrderService {
         order.updatedAt = order.createdAt = System.currentTimeMillis();
         order.expiresAt = order.createdAt + ttl;
         orders.insert(order);
+        delivery.expiry(order);
         graduation.bind(order.id,id);
         announce(order,"已整包预订，等待接单");
         return order;

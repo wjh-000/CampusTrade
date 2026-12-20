@@ -15,7 +15,7 @@ env = os.environ.copy()
 for key in list(env):
     if key.startswith(("COMPOSE_", "TRADE_")):
         del env[key]
-for key in ("DB_PASSWORD", "MYSQL_ROOT_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD"):
+for key in ("DB_PASSWORD", "MYSQL_ROOT_PASSWORD", "REDIS_PASSWORD", "MEDIA_PASSWORD", "MQ_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD"):
     env[key] = secrets.token_hex(24) + "Ct9!"
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
@@ -24,7 +24,7 @@ with socket.socket() as sock:
 
 def compose(*args, capture=False):
     command = ["docker", "compose", "-p", project, "--env-file", empty,
-               "-f", str(ROOT / "compose.yaml"), *args]
+               "-f", str(ROOT / "compose.yaml"), "-f", str(ROOT / "compose.plus.yaml"), *args]
     return subprocess.run(command, cwd=ROOT, env=env, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
 
@@ -54,6 +54,20 @@ with tempfile.TemporaryDirectory() as directory:
                        cwd=ROOT/"scripts", env=env, check=True)
         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items/hot", timeout=10) as response:
             assert response.status == 200
+        subprocess.run([sys.executable, "platform-smoke.py", env["APP_PORT"]],
+                       cwd=ROOT/"scripts", env=env, check=True)
+        compose("exec","-T","broker","rabbitmq-diagnostics","-q","ping")
+        count_index = compose("exec","-T","search","curl","-fsS",
+                              "http://localhost:9200/campus-items/_count", capture=True)
+        assert json.loads(count_index)["count"] > 0
+        def sql_value(query):
+            return compose("exec","-T","mysql","sh","-ec",
+                           'MYSQL_PWD=$MYSQL_PASSWORD mysql -ucampus -N campus_trade -e "' + query + '"',
+                           capture=True).strip()
+        assert int(sql_value("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1")) >= 5
+        assert int(sql_value("SELECT COUNT(*) FROM avatar WHERE LEFT(content,4)=0x6F626A3A")) > 0
+        print("PASS queue, MinIO reference, Elasticsearch index, Flyway history")
+        assert 'cmdstat_eval' in redis("info commandstats")
         assert redis("ping") == "PONG"
         assert int(redis("ttl ct:v1:hot")) > 0
         print("PASS Redis contains a live product cache entry")
@@ -66,6 +80,9 @@ with tempfile.TemporaryDirectory() as directory:
         with urlopen("http://127.0.0.1:" + env["APP_PORT"] + "/api/items", timeout=10) as response:
             assert json.load(response)["data"]["total"] >= 1
         print("PASS app restart, readiness and MySQL order count", count.strip())
+    except Exception:
+        compose("ps","-a")
+        raise
     finally:
         # 只回收这个随机项目生成的容器、镜像、网络和数据库卷。
         compose("down", "--volumes", "--rmi", "local")

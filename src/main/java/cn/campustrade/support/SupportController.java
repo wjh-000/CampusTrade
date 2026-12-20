@@ -1,5 +1,6 @@
 package cn.campustrade.support;
 
+import cn.campustrade.ops.MediaStore;
 import cn.campustrade.common.*;
 import cn.campustrade.mapper.SupportMapper;
 import cn.campustrade.mapper.SupportMapper.Ticket;
@@ -16,10 +17,12 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api")
 @Tag(name = "10 售后与仲裁")
 public class SupportController {
+    private final MediaStore media;
     private final SupportService service;
     private final SupportMapper cases;
 
-    public SupportController(SupportService service, SupportMapper cases) {
+    public SupportController(SupportService service, SupportMapper cases, MediaStore media) {
+        this.media = media;
         this.service = service;
         this.cases = cases;
     }
@@ -44,7 +47,7 @@ public class SupportController {
         if (!service.visible(user, id).hasProof()) throw Problem.missing();
         var file = cases.proof(id);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .contentType(MediaType.parseMediaType(file.mediaType())).body(file.content());
+                .contentType(MediaType.parseMediaType(file.mediaType())).body(media.read(file.content()));
     }
 
     @Operation(summary = "卖家同意售后或提出异议转仲裁")

@@ -40,6 +40,14 @@ public final class HelpIndex {
                 "候补","到货提醒","补货通知","售罄");
         add("安全","商品详情里可以举报商品。面交请选择校内公共区域，先验货，切勿向陌生人发送验证码。",
                 "举报商品","被骗了","安全交易","骗子","诈骗");
+        add("核验失败","输错五次或超过五分钟，需要买家重新生成取货码。再次生成会使上一张码失效。卖家核验后由买家验货确认。",
+                "取货码过期怎么办","取货码输错五次","取货码失效","核验失败");
+        add("订单进度","消息中心的交易通知可打开对应订单。在订单时间线能核对接单、面交与退款进度，凭证请在售后详情里查看。",
+                "订单时间线","在哪看退款记录","售后进度","订单进度");
+        add("搜索","输入预算和商品名，例如 300 元以内的耳机。可加全新、九成新等条件，再按价格筛选。",
+                "如何搜索","怎么找便宜的商品","按预算搜索");
+        add("卖家主页","打开商品详情，点卖家主页，可以核对在售商品、信用与评价，再决定是否关注。",
+                "卖家信誉","卖家主页","怎么看信用","卖家评价");
         Map<String,Integer> counts = new HashMap<>();
         for (Entry entry : examples)
             for (String term : terms(entry.text)) counts.merge(term,1,Integer::sum);
@@ -79,6 +87,14 @@ public final class HelpIndex {
                 answer = entry.answer;
             }
         }
-        return answer;
+        // 多意图问题按分句检索，只组装命中规则，不推断用户实际订单状态。
+        var sections = new LinkedHashMap<String,String>();
+        for (String part:question.split("[，,？?。；]|以及|然后")) {
+            var tokens=terms(part);
+            var hit=examples.stream().max(Comparator.comparingDouble(e->similarity(tokens,e.text))).orElse(null);
+            if (hit!=null && similarity(tokens,hit.text)>.4 && sections.size()<3)
+                sections.put(hit.answer.topic(),hit.answer.answer());
+        }
+        return sections.size()<2 ? answer : new Answer(String.join("、",sections.keySet()),String.join("\n",sections.values()));
     }
 }

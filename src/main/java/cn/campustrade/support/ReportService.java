@@ -80,6 +80,7 @@ public class ReportService {
             outcome = suspend ? "已封禁商品并停用卖家账号" : "已封禁商品";
             notices.send(item.sellerId, null, "商品 #" + item.id + " 审核结果 · " + outcome);
         }
+        accounts.audit(admin,"举报 #"+id+" · "+decision.action.name());
         report.state = decision.action.name();
         report.verdict = decision.reason.strip();
         report.reviewerId = admin;

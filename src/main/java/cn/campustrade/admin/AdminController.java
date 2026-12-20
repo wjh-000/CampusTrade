@@ -33,19 +33,35 @@ public class AdminController {
 
     @GetMapping("/users")
     public Api<Api.Page<Account>> list(@RequestParam(defaultValue="1") int page,
-                                       @RequestParam(defaultValue="10") int size) {
-        return Api.ok(Api.page(page, size, () -> users.selectCount(null),
-                limit -> users.selectList(new QueryWrapper<Account>().orderByDesc("id").last(limit))));
+                                       @RequestParam(defaultValue="10") int size,
+                                       @RequestParam(defaultValue="") String q,@RequestParam(required=false) Boolean enabled) {
+        var filter = new QueryWrapper<Account>().eq(enabled!=null,"enabled",enabled);
+        if (!q.isBlank()) filter.and(a -> a.like("username",q).or().like("nickname",q));
+        return Api.ok(Api.page(page, size, () -> users.selectCount(filter),
+                limit -> users.selectList(filter.orderByDesc("id").last(limit))));
     }
 
     @org.springframework.transaction.annotation.Transactional
     @PatchMapping("/users/{id}")
-    public Api<Void> enable(@PathVariable long id, @RequestParam boolean enabled) {
+    public Api<Void> enable(@AuthenticationPrincipal Account actor, @PathVariable long id, @RequestParam boolean enabled) {
         int count = users.update(null, new UpdateWrapper<Account>().eq("id", id).ne("role_name", "ADMIN")
                 .set("enabled", enabled).setSql("token_version=token_version+1"));
         if (count != 1) throw Problem.bad("用户不存在或属于管理账号");
         catalog.sellerChanged(id);
+        users.audit(actor.id,(enabled?"启用":"停用")+"账号 #"+id);
         return Api.ok(null);
+    }
+
+    public record Batch(@jakarta.validation.constraints.Size(min=1,max=30)
+                        @jakarta.validation.constraints.NotNull java.util.List<@jakarta.validation.constraints.NotNull Long> ids,
+                        @jakarta.validation.constraints.NotNull Boolean enabled) {}
+
+    @PostMapping("/users/batch")
+    @org.springframework.transaction.annotation.Transactional
+    public Api<Integer> batch(@AuthenticationPrincipal Account admin,@jakarta.validation.Valid @RequestBody Batch batch) {
+        var ids = new java.util.TreeSet<>(batch.ids);
+        for (long id:ids) enable(admin,id,batch.enabled);
+        return Api.ok(ids.size());
     }
 
     @GetMapping("/items")
@@ -54,9 +70,11 @@ public class AdminController {
         return Api.ok(catalog.search("", null, null, null, null, CatalogService.Sort.NEWEST, page, size, null, true));
     }
 
+    @org.springframework.transaction.annotation.Transactional
     @PatchMapping("/items/{id}")
     public Api<Item> moderate(@AuthenticationPrincipal Account user, @PathVariable long id,
                               @RequestParam boolean active) {
+        users.audit(user.id,(active?"恢复":"封禁")+"商品 #"+id);
         return Api.ok(catalog.status(user.id, id, true, active));
     }
 
@@ -89,9 +107,11 @@ public class AdminController {
                         {"code":"FORBIDDEN","message":"需要管理员权限","data":null}
                         """)))
         })
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/orders/{id}/cancel")
     public Api<TradeOrder> cancel(@AuthenticationPrincipal Account user,
                                  @Parameter(description = "管理列表中的订单编号") @PathVariable long id) {
+        users.audit(user.id,"取消订单 #"+id);
         return Api.ok(orders.change(id, user.id, true, OrderPolicy.Action.CANCEL));
     }
 }

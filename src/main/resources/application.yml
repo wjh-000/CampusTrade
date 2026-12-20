@@ -3,9 +3,17 @@ spring:
     name: campus-trade
   profiles:
     default: local
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 0
+  rabbitmq:
+    connection-timeout: 2s
+    listener:
+      simple:
+        default-requeue-rejected: false
   sql:
     init:
-      mode: always
+      mode: never
       encoding: UTF-8
   servlet:
     multipart:

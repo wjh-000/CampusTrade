@@ -1,17 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
 import { Bell, Inbox } from 'lucide-vue-next'
-import {
-  api,
-  date,
-  states,
-  money,
-  toast,
-  type Order,
-  type Account,
-  type Notice,
-  type Page,
-} from './api'
+import { api, date, states, money, toast, type Order, type Notice, type Page } from './api'
+import AdminUsers from './AdminUsers.vue'
+import Operations from './Operations.vue'
+import ListState from './ListState.vue'
 import Timeline from './Timeline.vue'
 import Bargains from './Bargains.vue'
 import Market from './Market.vue'
@@ -29,7 +22,19 @@ const { view, refresh } = defineProps<{ view: string; refresh: number }>()
 const emit = defineEmits<{ changed: []; chat: [number]; wallet: []; item: [number] }>()
 const admin = view === 'admin'
 const tabs = admin
-  ? ['用户管理', '商品管理', '订单管理', '售后仲裁', '举报审核', '运营看板', '校园认证', '面交超时']
+  ? [
+      '用户管理',
+      '商品管理',
+      '订单管理',
+      '售后仲裁',
+      '举报审核',
+      '运营看板',
+      '校园认证',
+      '面交超时',
+      '交易核对',
+      '操作审计',
+      '风险复核',
+    ]
   : ['我买到的', '我卖出的', '我的议价']
 const tab = ref(0)
 const detailId = ref<number>()
@@ -40,7 +45,7 @@ function open(n: Notice) {
   else if (n.itemId) emit('item', n.itemId)
 }
 const orders = ref<Order[]>([])
-const accounts = ref<Account[]>([])
+const failed = ref(false)
 const notices = ref<Notice[]>([])
 const page = ref(1)
 const total = ref(0)
@@ -49,7 +54,7 @@ const loading = ref(false)
 let revision = 0
 async function load(n = 1) {
   if (admin && tab.value === 7) late.value = await api<typeof late.value>('/admin/overdue')
-  if ((admin && ![0, 2].includes(tab.value)) || (!admin && tab.value === 2)) {
+  if ((admin && tab.value !== 2) || (!admin && tab.value === 2)) {
     revision++
     return
   }
@@ -58,19 +63,19 @@ async function load(n = 1) {
     view === 'notices'
       ? '/notices?'
       : admin
-        ? tab.value === 0
-          ? '/admin/users?'
-          : '/admin/orders?'
+        ? '/admin/orders?'
         : '/orders?selling=' + (tab.value === 1) + '&'
+  failed.value = false
   loading.value = true
   try {
-    const result = await api<Page<Account | Notice | Order>>(url + 'page=' + n)
+    const result = await api<Page<Notice | Order>>(url + 'page=' + n)
     if (id !== revision) return
     total.value = result.total
     page.value = n
     if (view === 'notices') notices.value = result.rows as Notice[]
-    else if (admin && !tab.value) accounts.value = result.rows as Account[]
     else orders.value = result.rows as Order[]
+  } catch {
+    if (id === revision) failed.value = true
   } finally {
     if (id === revision) loading.value = false
   }
@@ -107,183 +112,205 @@ watch(
 onMounted(() => load())
 </script>
 <template>
-  <div class="row tabs section" :class="{ 'admin-tabs': admin }" v-if="view !== 'notices'">
-    <button
-      v-for="(name, i) in tabs"
-      :class="{ active: i === tab }"
-      @click="
-        () => {
-          tab = i
-          load()
-        }
-      "
-    >
-      {{ name }}
-    </button>
-    <button v-if="!admin" class="current" @click="emit('wallet')">我的钱包</button>
-  </div>
-  <div v-else class="section row between">
-    <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>
-  </div>
-  <Timeline v-if="detailId" :id="detailId" @close="detailId = undefined" @changed="refreshOrders" />
-  <Bargains
-    v-if="!admin && tab === 2"
-    :key="refresh"
-    @ordered="
-      () => {
-        tab = 0
-        refreshOrders()
-      }
-    "
-  />
-  <div class="list" v-else-if="admin && tab === 7">
-    <p class="muted">仅提醒，不自动退款。核实实际交接后再处理。按到期时间展示前 100 单。</p>
-    <div class="empty" v-if="!late.length">暂无超时面交</div>
-    <div class="record" v-for="row in late" :key="row.id">
-      <strong class="grow">#{{ row.id }} · {{ row.title }}</strong>
-      <small>{{ date(row.deadline) }} · {{ row.verified ? '已核验' : '未核验' }}</small>
-      <button class="link" @click="detailId = row.id">查看进度</button>
+  <div :class="{ workspace: admin }">
+    <div class="row tabs section" :class="{ 'admin-tabs': admin }" v-if="view !== 'notices'">
       <button
-        class="soft"
-        @click="ask('/admin/orders/' + row.id + '/cancel', '经核实后取消订单并退回模拟款')"
+        v-for="(name, i) in tabs"
+        :class="{ active: i === tab }"
+        @click="
+          () => {
+            tab = i
+            load()
+          }
+        "
       >
-        取消异常单
+        {{ name }}
       </button>
+      <button v-if="!admin" class="current" @click="emit('wallet')">我的钱包</button>
     </div>
-  </div>
-  <Market v-else-if="admin && tab === 1" :key="refresh" mode="admin" />
-  <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
-  <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
-  <Insights v-else-if="admin && tab === 5" :key="refresh" />
-  <Enrollment v-else-if="admin && tab === 6" :key="refresh" admin />
-  <template v-else>
-    <div class="empty" v-if="loading || !total">
-      <Inbox />{{ loading ? '加载中…' : '这里还没有记录' }}
+    <div v-else class="section row between">
+      <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>
     </div>
-    <div class="list" v-else-if="view === 'notices'">
-      <div class="record" v-for="n in notices" :key="n.id">
-        <Bell :class="{ current: !n.seen }" />
-        <div class="grow">
-          <button class="notice-target" v-if="n.orderId || n.itemId" @click="open(n)">
-            {{ n.body }} <span class="current">{{ n.orderId ? '查看订单' : '查看商品' }} ↗</span>
-          </button>
-          <h3 v-else>{{ n.body }}</h3>
-          <small>{{ date(n.createdAt) }}</small>
-        </div>
-        <button v-if="!n.seen" class="link" @click="read(n.id)">标为已读</button
-        ><small v-else>已读</small>
-      </div>
-    </div>
-    <div class="list" v-else-if="admin && tab === 0">
-      <div v-for="a in accounts" class="record" :key="a.id">
-        <div class="grow">
-          <h3>#{{ a.id }} · {{ a.nickname }}（{{ a.username }}）</h3>
-          <small
-            >{{ a.campus }} · {{ a.roleName === 'ADMIN' ? '管理员' : '普通用户' }} ·
-            {{ a.enabled ? '正常' : '停用' }}</small
-          >
-        </div>
-        <button
-          v-if="a.roleName !== 'ADMIN'"
-          class="soft"
-          @click="
-            ask(
-              '/admin/users/' + a.id + '?enabled=' + !a.enabled,
-              a.enabled ? '停用账号' : '启用账号',
-              'PATCH',
-            )
-          "
-        >
-          {{ a.enabled ? '停用' : '启用' }}
-        </button>
-      </div>
-    </div>
-    <div v-else class="list">
-      <div v-for="o in orders" :key="o.id" class="record">
-        <Cover :cover="o.cover" class="thumb" />
-        <div class="grow">
-          <small
-            >订单 #{{ o.id }} · {{ date(o.createdAt) }} · 买家 #{{ o.buyerId }} / 卖家 #{{
-              o.sellerId
-            }}</small
-          >
-          <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
-          <div class="muted" v-if="o.bundleLines?.length">
-            整包明细 · {{ o.bundleLines.map((l) => l.title + ' × 1').join('、') }}
-          </div>
-          <span class="current" v-if="o.info?.discount"
-            >{{ o.info.promotionKind === 'FLASH' ? '限时秒杀' : '单品券' }} · 已减 ¥{{
-              money(o.info.discount)
-            }}</span
-          >
-          <small
-            >{{ o.meeting ? '原定地点' : '面交' }} · {{ o.location }}
-            {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
-          >
-        </div>
-        <span class="status">{{ states[o.status] }}</span>
-        <button class="link" @click="detailId = o.id">
-          {{ o.status === 'ACCEPTED' && !admin ? '面交与取货码' : '订单时间线' }}
-        </button>
-        <div class="row order-actions" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
-          <button v-if="!admin" class="link" @click="contact(o.id)">联系对方</button>
+    <div class="board-content">
+      <Timeline
+        v-if="detailId"
+        :id="detailId"
+        @close="detailId = undefined"
+        @changed="refreshOrders"
+      />
+      <AdminUsers v-if="admin && !tab" :key="refresh" />
+      <Operations v-else-if="admin && tab >= 8" :key="tab * 100000 + refresh" :tab="tab" />
+      <Bargains
+        v-else-if="!admin && tab === 2"
+        :key="refresh"
+        @ordered="
+          () => {
+            tab = 0
+            refreshOrders()
+          }
+        "
+      />
+      <div class="list" v-else-if="admin && tab === 7">
+        <p class="muted">仅提醒，不自动退款。核实实际交接后再处理。按到期时间展示前 100 单。</p>
+        <div class="empty" v-if="!late.length">暂无超时面交</div>
+        <div class="record" v-for="row in late" :key="row.id">
+          <strong class="grow">#{{ row.id }} · {{ row.title }}</strong>
+          <small>{{ date(row.deadline) }} · {{ row.verified ? '已核验' : '未核验' }}</small>
+          <button class="link" @click="detailId = row.id">查看进度</button>
           <button
             class="soft"
-            @click="
-              ask(
-                admin ? '/admin/orders/' + o.id + '/cancel' : '/orders/' + o.id + '/CANCEL',
-                '取消订单',
-              )
-            "
+            @click="ask('/admin/orders/' + row.id + '/cancel', '经核实后取消订单并退回模拟款')"
           >
-            取消订单
-          </button>
-          <button
-            v-if="!admin && tab === 1 && o.status === 'PENDING'"
-            class="primary"
-            @click="ask('/orders/' + o.id + '/ACCEPT', '接单')"
-          >
-            接单
-          </button>
-          <button
-            v-if="!admin && tab === 0 && o.status === 'ACCEPTED'"
-            class="primary"
-            @click="
-              ask(
-                '/orders/' + o.id + '/COMPLETE',
-                o.info?.payment
-                  ? '确认收货，开始 7 天售后保护（已模拟支付）'
-                  : '确认已线下付款并收货',
-              )
-            "
-          >
-            确认收货
+            取消异常单
           </button>
         </div>
-        <MeetingPanel
-          v-if="!admin && o.status === 'ACCEPTED'"
-          :order="o"
-          @changed="refreshOrders"
-        />
-        <OrderTools
-          v-if="!admin && (o.status === 'COMPLETED' || o.status === 'ACCEPTED' || o.info?.payment)"
-          :order="o"
-          @changed="refreshOrders"
-          @wallet="emit('wallet')"
-        />
       </div>
+      <Market v-else-if="admin && tab === 1" :key="refresh" mode="admin" />
+      <SupportQueue v-else-if="admin && tab === 3" :key="refresh" />
+      <Reports v-else-if="admin && tab === 4" :key="refresh" admin />
+      <Insights v-else-if="admin && tab === 5" :key="refresh" />
+      <Enrollment v-else-if="admin && tab === 6" :key="refresh" admin />
+      <template v-else>
+        <ListState
+          v-if="loading || failed || !total"
+          :loading="loading"
+          :failed="failed"
+          @retry="load()"
+          ><Inbox
+        /></ListState>
+        <div class="list" v-else-if="view === 'notices'">
+          <div class="record" v-for="n in notices" :key="n.id">
+            <Bell :class="{ current: !n.seen }" />
+            <div class="grow">
+              <button class="notice-target" v-if="n.orderId || n.itemId" @click="open(n)">
+                {{ n.body }}
+                <span class="current">{{ n.orderId ? '查看订单' : '查看商品' }} ↗</span>
+              </button>
+              <h3 v-else>{{ n.body }}</h3>
+              <small>{{ date(n.createdAt) }}</small>
+            </div>
+            <button v-if="!n.seen" class="link" @click="read(n.id)">标为已读</button
+            ><small v-else>已读</small>
+          </div>
+        </div>
+        <div v-else class="list">
+          <div v-for="o in orders" :key="o.id" class="record">
+            <Cover :cover="o.cover" class="thumb" />
+            <div class="grow">
+              <small
+                >订单 #{{ o.id }} · {{ date(o.createdAt) }} · 买家 #{{ o.buyerId }} / 卖家 #{{
+                  o.sellerId
+                }}</small
+              >
+              <h3>{{ o.title }} × {{ o.quantity }}　¥{{ money(o.total) }}</h3>
+              <div class="muted" v-if="o.bundleLines?.length">
+                整包明细 · {{ o.bundleLines.map((l) => l.title + ' × 1').join('、') }}
+              </div>
+              <span class="current" v-if="o.info?.discount"
+                >{{ o.info.promotionKind === 'FLASH' ? '限时秒杀' : '单品券' }} · 已减 ¥{{
+                  money(o.info.discount)
+                }}</span
+              >
+              <small
+                >{{ o.meeting ? '原定地点' : '面交' }} · {{ o.location }}
+                {{ o.status === 'PENDING' ? ' · 接单截止 ' + date(o.expiresAt) : '' }}</small
+              >
+            </div>
+            <span class="status">{{ states[o.status] }}</span>
+            <button class="link" @click="detailId = o.id">
+              {{ o.status === 'ACCEPTED' && !admin ? '面交与取货码' : '订单时间线' }}
+            </button>
+            <div class="row order-actions" v-if="['PENDING', 'ACCEPTED'].includes(o.status)">
+              <button v-if="!admin" class="link" @click="contact(o.id)">联系对方</button>
+              <button
+                class="soft"
+                @click="
+                  ask(
+                    admin ? '/admin/orders/' + o.id + '/cancel' : '/orders/' + o.id + '/CANCEL',
+                    '取消订单',
+                  )
+                "
+              >
+                取消订单
+              </button>
+              <button
+                v-if="!admin && tab === 1 && o.status === 'PENDING'"
+                class="primary"
+                @click="ask('/orders/' + o.id + '/ACCEPT', '接单')"
+              >
+                接单
+              </button>
+              <button
+                v-if="!admin && tab === 0 && o.status === 'ACCEPTED'"
+                class="primary"
+                @click="
+                  ask(
+                    '/orders/' + o.id + '/COMPLETE',
+                    o.info?.payment
+                      ? '确认收货，开始 7 天售后保护（已模拟支付）'
+                      : '确认已线下付款并收货',
+                  )
+                "
+              >
+                确认收货
+              </button>
+            </div>
+            <MeetingPanel
+              v-if="!admin && o.status === 'ACCEPTED'"
+              :order="o"
+              @changed="refreshOrders"
+            />
+            <OrderTools
+              v-if="
+                !admin && (o.status === 'COMPLETED' || o.status === 'ACCEPTED' || o.info?.payment)
+              "
+              :order="o"
+              @changed="refreshOrders"
+              @wallet="emit('wallet')"
+            />
+          </div>
+        </div>
+        <Pager :total="total" :page="page" :size="10" @change="load" />
+      </template>
+      <Modal v-if="pending" title="确认操作" @close="pending = undefined">
+        <div class="stack">
+          <p>确定要{{ pending.label }}吗？</p>
+          <button class="primary" @click="confirm">确认</button>
+        </div>
+      </Modal>
     </div>
-    <Pager :total="total" :page="page" :size="10" @change="load" />
-  </template>
-  <Modal v-if="pending" title="确认操作" @close="pending = undefined">
-    <div class="stack">
-      <p>确定要{{ pending.label }}吗？</p>
-      <button class="primary" @click="confirm">确认</button>
-    </div>
-  </Modal>
+  </div>
 </template>
 
 <style scoped>
+.board-content {
+  min-width: 0;
+}
+@media (min-width: 960px) {
+  .workspace {
+    display: grid;
+    grid-template-columns: 175px minmax(0, 1fr);
+    align-items: start;
+    gap: 24px;
+  }
+  .admin-tabs {
+    position: sticky;
+    top: 90px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    border-radius: 18px;
+    background: white;
+    border: 1px solid var(--border);
+    padding: 10px;
+    margin: 0;
+  }
+  .admin-tabs button {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
 .notice-target {
   display: block;
   text-align: left;

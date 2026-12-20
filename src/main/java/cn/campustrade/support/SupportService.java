@@ -1,5 +1,6 @@
 package cn.campustrade.support;
 
+import cn.campustrade.ops.MediaStore;
 import cn.campustrade.common.*;
 import cn.campustrade.mapper.*;
 import cn.campustrade.mapper.SupportMapper.Ticket;
@@ -19,12 +20,16 @@ public class SupportService {
     public record Decision(@NotNull Boolean approve, @NotBlank @Size(max=500) String reason,
                            @NotNull Long version) {}
 
+    private final AccountMapper accounts;
+    private final MediaStore media;
     private final TradeOrderMapper orders;
     private final SupportMapper cases;
     private final WalletService wallet;
     private final TradeNotices notices;
 
-    public SupportService(TradeOrderMapper orders, SupportMapper cases, WalletService wallet, TradeNotices notices) {
+    public SupportService(TradeOrderMapper orders, SupportMapper cases, WalletService wallet, TradeNotices notices, MediaStore media, AccountMapper accounts) {
+        this.accounts = accounts;
+        this.media = media;
         this.orders = orders;
         this.cases = cases;
         this.wallet = wallet;
@@ -57,7 +62,7 @@ public class SupportService {
         var image = file == null || file.isEmpty() ? null : ImageCodec.decode(file);
         wallet.freeze(order, now);
         cases.create(id, reason.strip(), image != null, now);
-        if (image != null) cases.saveProof(id, image.type(), image.bytes());
+        if (image != null) cases.saveProof(id, image.type(), media.save("proof",image.bytes(),image.type()));
         notices.send(order.sellerId, id, "买家申请售后，请在我卖出的订单中处理");
     }
 
@@ -92,6 +97,7 @@ public class SupportService {
                 admin, decision.version, System.currentTimeMillis()) != 1) {
             throw Problem.conflict("售后内容已变化，请刷新后重新核对");
         }
+        accounts.audit(admin,"售后订单 #"+id+(decision.approve?" · 通过退款":" · 驳回退款"));
         wallet.resolve(order, decision.approve);
         result(ticket, decision.approve);
     }

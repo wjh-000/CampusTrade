@@ -21,11 +21,13 @@ public class PromotionService {
                          @Min(1) @Max(999) int quota, @PositiveOrZero long startsAt,
                          @Positive long endsAt) {}
 
+    private final FlashGate gate;
     private final PromotionMapper mapper;
     private final ItemMapper items;
     private final AccountMapper users;
 
-    public PromotionService(PromotionMapper mapper, ItemMapper items, AccountMapper users) {
+    public PromotionService(PromotionMapper mapper, ItemMapper items, AccountMapper users, FlashGate gate) {
+        this.gate = gate;
         this.mapper = mapper;
         this.items = items;
         this.users = users;
@@ -82,6 +84,8 @@ public class PromotionService {
         mapper.hold(id, buyer, null);
     }
 
+    public void preflight(Long id, long buyer) { gate.check(id,buyer); }
+
     public boolean matches(long order, Long requested) {
         return Objects.equals(mapper.chosen(order), requested);
     }
@@ -122,6 +126,7 @@ public class PromotionService {
         Long id = mapper.chosen(order);
         if (id == null) return;
         boolean flash = "FLASH".equals(mapper.lock(id).kind);
+        if (flash) gate.invalidate(id,true);
         int changed = flash ? mapper.restoreFlash(order) : mapper.restoreCoupon(order);
         if (changed != 1 || (flash && mapper.release(id) != 1))
             throw Problem.conflict("优惠回退失败，请稍后再试");

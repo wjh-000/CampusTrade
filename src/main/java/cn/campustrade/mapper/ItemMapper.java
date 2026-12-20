@@ -30,6 +30,15 @@ public interface ItemMapper extends BaseMapper<Item> {
         """)
     void retireBids(long id, long now);
 
+    @Insert("""
+        INSERT INTO stock_supply(item_id,supplied) VALUES(#{id},#{delta})
+        ON DUPLICATE KEY UPDATE supplied=supplied+#{delta}
+        """)
+    void supply(long id,int delta);
+
+    @Insert("INSERT INTO order_condition(order_id,category,quality) VALUES(#{order},#{item.category},#{item.quality})")
+    void snapshot(long order,Item item);
+
     record Image(long itemId, String imageId) {}
 
     @Select("""

@@ -10,7 +10,7 @@ import org.springframework.core.env.Environment;
 @EnableConfigurationProperties({OrderTiming.class, ExpirySettings.class})
 public class ProfileGuard {
 
-    // 读取合并后的配置，在创建数据源和执行 schema.sql 前拦截错误组合。
+    // 读取合并后的配置，在创建数据源和执行 Flyway 迁移 前拦截错误组合。
     @Bean
     static BeanFactoryPostProcessor checkTradeProfile(Environment env) {
         return factory -> {

@@ -3,15 +3,16 @@ import { ref, onMounted, computed } from 'vue'
 import { api, categories, money } from './api'
 import { ChartNoAxesCombined, Users, PackageCheck } from 'lucide-vue-next'
 
-type Metric = 'amount' | 'registrations' | 'orders'
+type Metric = 'refunds' | 'amount' | 'registrations' | 'orders'
 interface Dashboard {
-  days: ({ date: string } & Record<Metric, number>)[]
+  days: ({ date: string; refundCount: number } & Record<Metric, number>)[]
   categories: { category: string; listings: number }[]
 }
 const data = ref<Dashboard>()
 const metrics = {
   amount: ['成交金额', ChartNoAxesCombined],
   orders: ['成交订单', PackageCheck],
+  refunds: ['模拟退款', ChartNoAxesCombined],
   registrations: ['新增用户', Users],
 } as const
 const selected = ref<Metric>('amount')
@@ -20,27 +21,59 @@ const maximum = computed(() =>
 )
 const listings = computed(() => data.value?.categories.reduce((sum, d) => sum + d.listings, 0) ?? 0)
 function format(key: Metric, n: number) {
-  return key === 'amount' ? '¥' + money(n) : money(n)
+  return key === 'amount' || key === 'refunds' ? '¥' + money(n) : money(n)
 }
 function sum(key: Metric) {
   return data.value?.days.reduce((sum, d) => sum + d[key], 0) ?? 0
 }
+const from = ref('')
+const to = ref('')
 const failed = ref(false)
+const busy = ref(false)
+function exportCsv() {
+  if (!data.value) return
+  const lines = data.value.days.map((d) =>
+    [d.date, d.registrations, d.orders, d.amount, d.refundCount, d.refunds].join(','),
+  )
+  const blob = new Blob(
+    ['\ufeff日期,新增用户,成交订单,成交额,退款笔数,模拟退款额\r\n' + lines.join('\r\n')],
+    { type: 'text/csv;charset=utf-8' },
+  )
+  const anchor = document.createElement('a')
+  anchor.href = URL.createObjectURL(blob)
+  anchor.download = 'campus-' + data.value.days[0].date + '.csv'
+  anchor.click()
+  setTimeout(() => URL.revokeObjectURL(anchor.href), 1000)
+}
 async function load() {
+  if (busy.value) return
+  busy.value = true
   failed.value = false
   try {
-    data.value = await api<Dashboard>('/admin/insights')
+    data.value = await api<Dashboard>(
+      '/admin/insights' + (from.value && to.value ? '?from=' + from.value + '&to=' + to.value : ''),
+    )
   } catch {
     failed.value = true
+  } finally {
+    busy.value = false
   }
 }
 onMounted(load)
 </script>
 <template>
   <section class="stack" v-if="data">
-    <div class="row between">
-      <h2>最近 7 天</h2>
-      <span class="muted">{{ data.days[0].date }} 至 {{ data.days[6].date }} · 北京时间</span>
+    <form class="row period" @submit.prevent="load">
+      <label>起始日期<input type="date" v-model="from" required /></label>
+      <label>结束日期<input type="date" v-model="to" required /></label>
+      <button class="primary" :disabled="busy">查询统计</button>
+      <button class="soft" type="button" @click="exportCsv">导出 CSV</button>
+    </form>
+    <div class="row between" style="flex-wrap: wrap">
+      <h2>{{ data.days.length }} 天汇总</h2>
+      <span class="muted"
+        >{{ data.days[0].date }} 至 {{ data.days[data.days.length - 1].date }} · 北京时间</span
+      >
     </div>
     <div class="metrics">
       <button
@@ -73,7 +106,9 @@ onMounted(load)
       </section>
     </div>
     <small
-      >按确认收货当天的折后订单金额统计，包含线下面交，不扣除后续退款。新增用户只计普通账号。分类统计当前有库存的在售商品款数。</small
+      >退款共
+      {{ data.days.reduce((n, d) => n + d.refundCount, 0) }}
+      笔，按钱包退款日统计。按确认收货当天的折后订单金额统计，包含线下面交，不扣除后续退款。新增用户只计普通账号。分类统计当前有库存的在售商品款数。</small
     >
   </section>
   <div v-else class="empty">
@@ -82,6 +117,22 @@ onMounted(load)
   </div>
 </template>
 <style scoped>
+.period {
+  flex-wrap: wrap;
+  align-items: end;
+}
+.period label {
+  min-width: 0;
+}
+.metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)) !important;
+}
+.chart {
+  max-height: 520px;
+  overflow: auto;
+  min-width: 0;
+}
+
 .metrics,
 .charts {
   display: grid;

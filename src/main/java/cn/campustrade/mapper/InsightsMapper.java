@@ -6,6 +6,13 @@ import java.util.List;
 
 public interface InsightsMapper {
     record Sales(int dayIndex, long orders, BigDecimal amount) {}
+    @Select("""
+        SELECT FLOOR((created_at-#{start}) * 1.000000000 / 86400000) AS day_index, COUNT(*),SUM(amount)
+        FROM wallet_entry WHERE kind='REFUND' AND created_at>=#{start} AND created_at<#{end}
+        GROUP BY day_index
+        """)
+    List<Sales> refunds(long start,long end);
+
     record Growth(int dayIndex, long registrations) {}
     record CategoryCount(String category, long listings) {}
 

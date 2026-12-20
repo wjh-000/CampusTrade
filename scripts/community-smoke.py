@@ -1,4 +1,5 @@
 """仅用于独立 MySQL 测试库，用 HTTP 复测校园、清仓及助手。"""
+import time
 import os
 import uuid
 from smoke import call, race, signup, prefix
@@ -27,6 +28,11 @@ form = dict(title=prefix+"教程", description="测试商品", category="BOOKS",
             quality="GOOD", location="西门", price=25, stock=1, cover="3")
 one = call("/items", seller, form)
 two = call("/items", seller, dict(form, title="教材配套习题", price=20))
+# 等待异步投递后再取消关注或关闭求购。
+for _ in range(120):
+    if call("/notices/unread", buyer) >= 4:
+        break
+    time.sleep(.25)
 assert call("/community/items?feed=MATCHES&wantedId="+wid, buyer)["total"] == 1
 assert call("/community/items?feed=SCHOOL", buyer)["total"] == 2
 assert call("/community/items?feed=FOLLOWING", buyer)["total"] == 2

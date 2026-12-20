@@ -39,6 +39,7 @@ import {
   type Item,
   type Page,
 } from './api'
+import ListState from './ListState.vue'
 import Showcase from './Showcase.vue'
 import Community from './Community.vue'
 import Graduation from './Graduation.vue'
@@ -214,7 +215,9 @@ async function load(n = 1) {
       result = { rows, total: rows.length, page: 1, size: 6 }
     } else {
       const path = publicView
-        ? '/items'
+        ? q
+          ? '/items/discover'
+          : '/items'
         : mode === 'favorites'
           ? '/favorites'
           : mode === 'mine'
@@ -384,7 +387,7 @@ onMounted(() => {
     </div>
   </Modal>
   <p class="section muted" v-if="feed === 'recommendations'">
-    参考你近 30 天浏览的品类、收藏和已完成订单。暂无偏好时，优先展示热门商品。
+    参考你近 30 天浏览的品类、收藏、相似用户的共同收藏和已完成订单。暂无偏好时，优先展示热门商品。
   </p>
   <Showcase v-if="feed === 'soldOut'" @inspect="inspect" />
   <Community v-if="community" :key="community" :mode="community" @inspect="inspect" />
@@ -410,7 +413,7 @@ onMounted(() => {
         <label class="sort"
           ><ArrowUpDown />
           <select aria-label="排序" v-model="filters.sort" @change="load()">
-            <option value="NEWEST">最新发布</option>
+            <option value="NEWEST">{{ q ? '综合排序' : '最新发布' }}</option>
             <option value="HOT">热门优先</option>
             <option value="LOW">价格升序</option>
             <option value="HIGH">价格降序</option>
@@ -453,23 +456,20 @@ onMounted(() => {
     收藏不占库存。在售商品降价时，你会收到站内通知。
   </p>
   <template v-if="!standalone">
-    <div v-if="loading || failed || !page.rows.length" class="empty">
-      <PackageOpen />
-      {{
-        loading
-          ? '加载中…'
-          : failed
-            ? '暂时无法获取列表'
-            : mode === 'favorites'
-              ? '还没有收藏，在商品详情点一下爱心吧'
-              : feed === 'history'
-                ? '还没有浏览足迹'
-                : '暂无符合条件的商品'
-      }}
-      <button class="link" v-if="!loading" @click="reset">
-        {{ failed ? '重试' : '重新加载' }}
-      </button>
-    </div>
+    <ListState
+      v-if="loading || failed || !page.rows.length"
+      :loading="loading"
+      :failed="failed"
+      :empty="
+        mode === 'favorites'
+          ? '还没有收藏，在商品详情点一下爱心吧'
+          : feed === 'history'
+            ? '还没有浏览足迹'
+            : '暂无符合条件的商品'
+      "
+      @retry="reset"
+      ><PackageOpen
+    /></ListState>
     <div class="cards" v-else>
       <article v-for="row in page.rows" :key="row.id">
         <div class="empty" v-if="mode === 'favorites' && row.status !== 'ACTIVE'">

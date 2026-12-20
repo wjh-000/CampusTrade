@@ -32,7 +32,7 @@ def render():
 def pack(destination):
     include = ['pom.xml', 'mvnw', 'mvnw.cmd', '.mvn', '.dockerignore', '.gitignore', '.gitattributes',
                'AGENTS.md',
-               '.github/workflows/compose.yml', 'Dockerfile', 'compose.yaml', 'build.cmd', 'run.cmd', 'campus-trade.jar',
+               '.github/workflows/compose.yml', 'Dockerfile', 'compose.yaml', 'compose.plus.yaml', 'build.cmd', 'run.cmd', 'campus-trade.jar',
                'README.md', '学习手册.html', 'src', 'docs', 'scripts', 'web/src', 'web/public',
                'web/index.html', 'web/package.json', 'web/package-lock.json', 'web/vite.config.ts',
                'web/tsconfig.json']

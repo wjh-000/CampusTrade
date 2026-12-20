@@ -28,7 +28,17 @@ async function ask(question: string) {
     </p>
     <div class="row topics">
       <button
-        v-for="s in ['校园认证', '如何退款', '打包购买', '关注卖家', '领取优惠券', '发布求购']"
+        v-for="s in [
+          '校园认证',
+          '如何退款',
+          '打包购买',
+          '关注卖家',
+          '领取优惠券',
+          '发布求购',
+          '取货码过期怎么办',
+          '订单时间线',
+          '按预算搜索',
+        ]"
         class="soft"
         @click="ask(s)"
       >
@@ -47,7 +57,7 @@ async function ask(question: string) {
     </form>
     <div class="stack" v-for="(turn, i) in turns" :key="i" aria-live="polite">
       <h3>{{ turn.text }}</h3>
-      <p>
+      <p style="white-space: pre-line">
         <strong class="current">{{ turn.topic }} · </strong>{{ turn.answer }}
       </p>
     </div>

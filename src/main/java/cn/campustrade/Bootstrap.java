@@ -67,6 +67,7 @@ public class Bootstrap implements ApplicationRunner {
             item.sellerId = seller.id;
             item.createdAt = item.updatedAt = System.currentTimeMillis() - (i + 1) * 900_000L;
             items.insert(item);
+            items.supply(item.id,item.stock);
         }
     }
 }

@@ -30,7 +30,9 @@ public class CatalogService {
                        @NotNull @Min(0) @Max(9999) Integer stock, Integer version,
                        @Size(max=5) List<@NotNull @Pattern(regexp=IMAGE_ID) String> gallery) {}
 
+    private final cn.campustrade.assistant.ListingAdvisor advisor;
     private final WaitList waiting;
+    private final cn.campustrade.ops.Delivery delivery;
     private final ItemMapper items;
     private final PhotoMapper photos;
     private final MarketCache cache;
@@ -38,7 +40,10 @@ public class CatalogService {
     private final CommunityMapper community;
 
     public CatalogService(ItemMapper items, PhotoMapper photos, MarketCache cache, FavoriteMapper favorites,
-                          CommunityMapper community, WaitList waiting) {
+                          CommunityMapper community, WaitList waiting, cn.campustrade.ops.Delivery delivery,
+                        cn.campustrade.assistant.ListingAdvisor advisor) {
+        this.advisor = advisor;
+        this.delivery = delivery;
         this.waiting = waiting;
         this.community = community;
         this.favorites = favorites;
@@ -123,15 +128,14 @@ public class CatalogService {
         item.updatedAt = now;
         if (id == null) {
             items.insert(item);
-            // 仅首次发布触发。通知写入和商品入库共用一个事务。
-            String preview = item.title + " · ¥" + item.price.toPlainString() + "（#" + item.id + "）";
-            community.notifyFollowers(owner,item.id,"关注上新 · " + preview + "，去关注动态查看",now);
-            community.notifyWanted(item,null,"求购匹配 · " + preview + "，去求购广场查看",now);
+            delivery.listed(item,now);
         } else {
             items.updateById(item);
             // 改回原价也不能复活旧协议。
             if (previous.compareTo(item.price) != 0) items.retireBids(id,now);
         }
+        advisor.review(item);
+        if (id==null || added!=0) items.supply(item.id,id==null ? item.stock : added);
         if (id != null) items.clearImages(id);
         for (int index = 0; index < item.gallery.size(); index++) {
             items.addImage(item.id, index + 1, item.gallery.get(index));

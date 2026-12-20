@@ -33,9 +33,18 @@ public interface DiscoveryMapper {
                 WHERE o.buyer_id=#{user} AND o.status='COMPLETED'
             ) s JOIN item p ON p.id=s.item_id GROUP BY p.category
         ) affinity ON affinity.category=i.category
+        LEFT JOIN (
+            SELECT f.item_id,COUNT(DISTINCT f.user_id) AS votes FROM favorite f
+            JOIN (SELECT DISTINCT theirs.user_id FROM favorite mine
+                  JOIN favorite theirs ON mine.item_id=theirs.item_id
+                  JOIN account u ON u.id=theirs.user_id AND u.enabled=TRUE
+                  WHERE mine.user_id=#{user} AND theirs.user_id<>#{user}) peers ON peers.user_id=f.user_id
+            WHERE NOT EXISTS (SELECT 1 FROM favorite me WHERE me.user_id=#{user} AND me.item_id=f.item_id)
+            GROUP BY f.item_id
+        ) social ON social.item_id=i.id
         LEFT JOIN item_visit v ON v.item_id=i.id AND v.user_id=#{user}
         WHERE i.status='ACTIVE' AND i.stock>0 AND a.enabled=TRUE AND i.seller_id<>#{user}
-        ORDER BY COALESCE(affinity.score,0) DESC, CASE WHEN v.item_id IS NULL THEN 0 ELSE 1 END,
+        ORDER BY COALESCE(affinity.score,0)+LEAST(COALESCE(social.votes,0),3)*2 DESC, CASE WHEN v.item_id IS NULL THEN 0 ELSE 1 END,
                  i.sales DESC,i.id DESC LIMIT 24
         """)
     List<Item> picks(long user, long since);

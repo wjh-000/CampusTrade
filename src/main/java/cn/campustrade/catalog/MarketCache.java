@@ -21,6 +21,8 @@ import java.util.function.Supplier;
 public class MarketCache {
     private static final Logger log = LoggerFactory.getLogger(MarketCache.class);
     private static final String HOT = "ct:v1:hot";
+    private final Object[] locks = java.util.stream.IntStream.range(0,64).mapToObj(i -> new Object()).toArray();
+    private final Cache<Long,Boolean> retries = Caffeine.newBuilder().maximumSize(10000).build();
     private final ItemMapper items;
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
@@ -75,6 +77,19 @@ public class MarketCache {
             log.warn("缓存读取失败，回源数据库 {}", ex.getClass().getSimpleName());
             return database.get();
         }
+        // 仅缓存未命中时按键分组串行重建，进入后再检查一次。
+        synchronized (locks[Math.floorMod(key.hashCode(),locks.length)]) {
+            try {
+                Entry e = remote ? null : local.getIfPresent(key);
+                String again = remote ? redis.opsForValue().get(key)
+                        : e!=null && e.until>System.currentTimeMillis() ? e.json : null;
+                if (again!=null) return json.readValue(again,type);
+            } catch (Exception ignored) { return database.get(); }
+            return refill(key,ttl,database);
+        }
+    }
+
+    private <T> T refill(String key,int ttl,Supplier<T> database) {
         T result = database.get();
         int seconds = result == null ? 20 : ttl + ThreadLocalRandom.current().nextInt(31);
         try {
@@ -87,6 +102,17 @@ public class MarketCache {
         return result;
     }
 
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay=5000)
+    public void retryEviction() {
+        if (!remote) return;
+        for (long id:retries.asMap().keySet().stream().limit(100).toList()) {
+            try {
+                redis.delete(List.of(key(id),HOT));
+                retries.invalidate(id);
+            } catch (RuntimeException e) { break; }
+        }
+    }
+
     // 事务回滚无需删缓存。提交后删除失败时由 TTL 限定旧数据的存活时间。
     public void evictOnCommit(long id) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -96,6 +122,7 @@ public class MarketCache {
                     if (remote) redis.delete(keys);
                     else local.invalidateAll(keys);
                 } catch (RuntimeException ex) {
+                    retries.put(id,true);
                     log.warn("商品 {} 缓存失效失败 {}", id, ex.getClass().getSimpleName());
                 }
             }

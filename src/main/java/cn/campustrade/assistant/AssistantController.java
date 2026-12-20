@@ -18,7 +18,7 @@ public class AssistantController {
 
     public AssistantController(AssistantService service) { this.service = service; }
 
-    @Operation(summary="根据商品信息起草描述，按相似在售商品估价，无样本返回空价格")
+    @Operation(summary="根据商品信息起草描述，结合90天内同类成交与在售样本估价，无样本返回空价格")
     @PostMapping("/listing")
     public Api<AssistantService.Suggestion> listing(@AuthenticationPrincipal Account user,
             @Valid @RequestBody AssistantService.Listing input) {

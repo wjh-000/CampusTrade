@@ -4,7 +4,20 @@
 
 **Java 17 · Spring Boot 3 · Vue 3 · MySQL 8 · Redis**
 
-[快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/schema.sql) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
+[快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/db/migration) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
+
+## 第七至第十阶段 · 交易可靠性与智能检索
+
+打开市集搜索“300 元以内的耳机”，或用管理员登录，试试「交易核对」「操作审计」「风险复核」和按日期导出报表。默认演示直接运行。要体验消息队列、对象存储和独立搜索引擎，请使用[扩展部署](docs/运行与部署.md#第七至第十阶段)。
+
+| 阶段 | 已实现的能力 | 阅读入口 |
+|---|---|---|
+| 七 · 服务接入 | RabbitMQ 投递上新与订单到期任务，数据库任务表保留待重试记录。MinIO 私有桶保存商品图、头像和凭证。请求限流，Flyway 管理数据库升级 | [消息消费](src/main/java/cn/campustrade/ops/QueueWorker.java) · [图片存储](src/main/java/cn/campustrade/ops/MediaStore.java) |
+| 八 · 并发和性能 | Redis Lua 秒杀预扣，事务失败和取消后失效。分组保护热点重建，缓存删除补偿，定时核对订单、库存、促销、钱包，增加游标分页与 JaCoCo 覆盖率 | [秒杀](src/main/java/cn/campustrade/promotion/FlashGate.java) · [压力测试](scripts/load.js) |
+| 九 · 后台 | 桌面侧栏、窄屏导航、状态筛选、批量启停与事务审计。看板支持连续 1–90 天、模拟退款和 CSV 导出 | [用户管理](web/src/AdminUsers.vue) · [运营看板](web/src/Insights.vue) |
+| 十 · 搜索与辅助 | 预算与成色解析、输入联想、Elasticsearch 全文相关度、最近成交估价、相似用户推荐、规则问答、相似图片与可选本机视觉模型、风险复核 | [搜索](src/main/java/cn/campustrade/catalog/DiscoverySearch.java) · [发布辅助](src/main/java/cn/campustrade/assistant/ListingAdvisor.java) |
+
+[验收方式和性能数据](docs/05-验收与接口.md) · [扩展组合](compose.plus.yaml) · [代码增量](docs/phase-seven-ten.patch)。项目仍是单体应用，演示钱包不对接真实资金。
 
 ## 第五、六阶段 · 从谈价到当面取货
 
@@ -36,7 +49,7 @@
 
 ## 第三阶段 · 从浏览推荐到优惠成交
 
-[![Docker 三容器验收](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml/badge.svg)](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml)
+[![Docker 扩展验收](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml/badge.svg)](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml)
 
 用两个独立浏览器窗口登录卖家和买家。卖家进入「我的发布 → 设置优惠」，给 268 元耳机发一张减 8 元的券。买家进入「市集 → 领券秒杀」，领券后点「查看商品」，确认下单价为 260 元。接单、收货后，管理员进入「管理 → 运营看板」，查看当天新增的一笔 260 元成交。
 
@@ -158,10 +171,10 @@ cd CampusTrade
 
 ## 运行测试与部署
 
-- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。截至第六阶段，本地完整回归通过 256 项测试，详见[验收记录](docs/05-验收与接口.md)。
+- 按快速启动完成网页构建后，运行 `./mvnw test`，Windows 用 `.\mvnw.cmd test`。使用 `verify` 可额外生成 JaCoCo 行和分支覆盖率报告，详见[验收记录](docs/05-验收与接口.md)。
 - 在独立演示库运行 `python scripts/smoke.py 18081`，脚本会创建测试账号、订单和商品。请用实际服务端口替换 18081。
 - [第一阶段双窗口验收](scripts/phase-one.cjs)、[第二阶段三角色验收](scripts/phase-two.cjs)、[第三阶段优惠验收](scripts/phase-three.cjs)、[第四阶段校园交易验收](scripts/phase-four.cjs) 和 [第五、六阶段交易验收](scripts/phase-six.cjs) 均使用独立浏览器会话。复现方法见[运行与部署手册](docs/运行与部署.md)。
-- 启动 Docker 后可单独运行 `python scripts/verify-compose.py`。与 GitHub Actions 共用的[验收脚本](scripts/verify-compose.py)会生成临时密码、端口、项目和数据卷，实际启动三容器，跑 HTTP 并发用例，核对 Redis 缓存，重启应用并检查订单数，最后清理测试资源。只检查配置时追加 `--config-only`。
+- 启动 Docker 后可单独运行 `python scripts/verify-compose.py`。与 GitHub Actions 共用的[验收脚本](scripts/verify-compose.py)会生成临时密码、端口、项目和数据卷，实际启动六个容器，跑 HTTP 并发用例，核对 Redis 缓存，重启应用并检查订单数，最后清理测试资源。只检查配置时追加 `--config-only`。
 - 使用 MySQL 8 和 Redis 时，可在 PowerShell 执行下面的 Docker Compose 命令。脚本会创建本机密钥文件，数据库与缓存使用独立容器。环境变量、超时配置和排错方法见[运行与部署手册](docs/运行与部署.md)。
 
 ```powershell

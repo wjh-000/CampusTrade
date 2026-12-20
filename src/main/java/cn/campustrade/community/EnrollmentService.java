@@ -45,6 +45,7 @@ public class EnrollmentService {
         // 旧审核页不能批准一次已经驳回并重新提交的申请。
         if (applications.review(user, admin, previous, next, version, System.currentTimeMillis()) != 1)
             throw Problem.conflict("申请已变化，请刷新后核验");
+        users.audit(admin,"校园认证 #"+user+" · "+next);
         notices.send(user, null, "校园认证 · " + switch (decision) {
             case APPROVE -> "已通过，市集已开放同校筛选";
             case REJECT -> "未通过，请核对学校全称后重新提交";
