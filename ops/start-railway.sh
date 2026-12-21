@@ -5,7 +5,6 @@ umask 077
 : "${DB_PASSWORD:?Missing DB_PASSWORD}"
 : "${ADMIN_PASSWORD:?Missing ADMIN_PASSWORD}"
 : "${JWT_SECRET:?Missing JWT_SECRET}"
-: "${REGISTRATION_CODE:?Missing REGISTRATION_CODE}"
 if [ "${RAILWAY_VOLUME_MOUNT_PATH:-}" != /data ] || ! mountpoint -q /data; then
   echo 'Attach a persistent volume at /data before starting CampusTrade.' >&2
   exit 1

@@ -13,12 +13,11 @@ from pilot_smoke import check
 os.chdir(Path(__file__).resolve().parents[1])
 os.environ["NO_PROXY"] = "localhost,127.0.0.1"
 name = "ctfree" + secrets.token_hex(8)
-env = {**os.environ, "PORT": "23917", "RAILWAY_VOLUME_MOUNT_PATH": "/data",
-       "REGISTRATION_CODE": secrets.token_urlsafe(18)}
+env = {**os.environ, "PORT": "23917", "RAILWAY_VOLUME_MOUNT_PATH": "/data"}
 keys = ("DB_PASSWORD", "ADMIN_PASSWORD", "JWT_SECRET")
 for key in keys:
     env[key] = secrets.token_hex(32)
-variables = [part for key in (*keys, "REGISTRATION_CODE", "PORT", "RAILWAY_VOLUME_MOUNT_PATH")
+variables = [part for key in (*keys, "PORT", "RAILWAY_VOLUME_MOUNT_PATH")
              for part in ("-e", key)]
 
 
@@ -61,7 +60,7 @@ if __name__ == "__main__":
         assert missing.returncode == 1 and "persistent volume" in missing.stderr
         print("PASS missing mount rejected", flush=True)
         port = start()
-        creds, token = check(port, env["REGISTRATION_CODE"])
+        creds, token = check(port)
         from smoke import call
         peak = docker("exec", name, "sh", "-c", "cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unavailable")
         print("First container cgroup memory.peak (bytes):", peak, flush=True)
@@ -77,7 +76,7 @@ if __name__ == "__main__":
     except Exception:
         result = subprocess.run(["docker", "logs", "--tail", "65", name], capture_output=True, text=True)
         log = result.stdout + result.stderr
-        for key in (*keys, "REGISTRATION_CODE"):
+        for key in keys:
             log = log.replace(env[key], "[hidden]")
         print(log, file=sys.stderr)
         raise

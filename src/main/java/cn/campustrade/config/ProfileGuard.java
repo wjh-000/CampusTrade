@@ -10,6 +10,11 @@ import org.springframework.core.env.Environment;
 @EnableConfigurationProperties({OrderTiming.class, ExpirySettings.class})
 public class ProfileGuard {
 
+    // 注册门槛与演示账号、模拟钱包分别控制。公网版忽略旧部署中遗留的注册码。
+    public static boolean requiresInvite(Environment env) {
+        return env.matchesProfiles("prod", "preview");
+    }
+
     // 读取合并后的配置，在创建数据源和执行 Flyway 迁移 前拦截错误组合。
     @Bean
     static BeanFactoryPostProcessor checkTradeProfile(Environment env) {
@@ -38,9 +43,11 @@ public class ProfileGuard {
                 if (prod && (!mysql || !url.startsWith("jdbc:mysql:") || !pool.startsWith("jdbc:mysql:"))) {
                     throw new IllegalStateException("prod 仅支持 MySQL");
                 }
-                String code = env.getProperty("REGISTRATION_CODE", "");
-                if (env.getRequiredProperty("trade.seed", Boolean.class) || !code.matches("[A-Za-z0-9_-]{16,64}")) {
-                    throw new IllegalStateException("试用模式须关闭演示数据，并配置 16 至 64 位随机注册邀请码");
+                if (env.getRequiredProperty("trade.seed", Boolean.class)) {
+                    throw new IllegalStateException("试用模式须关闭演示数据");
+                }
+                if (requiresInvite(env) && !env.getProperty("REGISTRATION_CODE", "").matches("[A-Za-z0-9_-]{16,64}")) {
+                    throw new IllegalStateException("封闭试用须配置 16 至 64 位随机注册邀请码");
                 }
                 if (env.getProperty("springdoc.api-docs.enabled", Boolean.class, true)
                         || env.getProperty("springdoc.swagger-ui.enabled", Boolean.class, true)) {

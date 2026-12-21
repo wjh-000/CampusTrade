@@ -4,6 +4,7 @@ import cn.campustrade.common.Api;
 import cn.campustrade.common.Problem;
 import org.springframework.core.env.Environment;
 import cn.campustrade.config.OrderTiming;
+import cn.campustrade.config.ProfileGuard;
 import cn.campustrade.mapper.AccountMapper;
 import cn.campustrade.model.Account;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -26,7 +27,7 @@ public class AccountController {
 
     public AccountController(AccountService service, AccountMapper users, OrderTiming timing, Environment env) {
         this.pilot = env.matchesProfiles("prod", "preview", "railway");
-        this.registrationCode = env.getProperty("REGISTRATION_CODE", "");
+        this.registrationCode = ProfileGuard.requiresInvite(env) ? env.getRequiredProperty("REGISTRATION_CODE") : null;
         this.service = service;
         this.users = users;
         this.timing = timing;
@@ -43,17 +44,17 @@ public class AccountController {
     @Value("${trade.invited:false}")
     private boolean invited;
 
-    public record PublicConfig(boolean demo, int expireMinutes, boolean pilot) {}
+    public record PublicConfig(boolean demo, int expireMinutes, boolean pilot, boolean inviteRequired) {}
 
     @GetMapping("/config")
     public Api<PublicConfig> config(@Value("${trade.seed}") boolean demo) {
-        return Api.ok(new PublicConfig(demo && !invited, timing.expireMinutes(), pilot));
+        return Api.ok(new PublicConfig(demo && !invited, timing.expireMinutes(), pilot, registrationCode != null));
     }
 
     @PostMapping("/auth/register")
     public Api<Account> register(@Valid @RequestBody Register req) {
         // 注册码只限制新账号，不参与登录，也不进入用户表及公开配置。
-        if (pilot && !registrationCode.equals(req.inviteCode())) {
+        if (registrationCode != null && !registrationCode.equals(req.inviteCode())) {
             throw new Problem(403, "INVITE_REQUIRED", "请向邀请人获取有效的注册邀请码");
         }
         return Api.ok(service.create(req.username, req.password, req.nickname, req.campus, "USER"));

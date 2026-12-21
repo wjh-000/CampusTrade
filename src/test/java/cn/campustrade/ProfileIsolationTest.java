@@ -44,8 +44,7 @@ class ProfileIsolationTest {
 
     @Test
     void railwayRequiresDedicatedVolumeAndDoesNotInheritLocalDemo() {
-        var free = runner.withPropertyValues("spring.profiles.active=railway",
-                "REGISTRATION_CODE=test-only-registration");
+        var free = runner.withPropertyValues("spring.profiles.active=railway");
         free.run(ctx -> assertThat(ctx).hasFailed());
         var mounted = free.withPropertyValues("RAILWAY_VOLUME_MOUNT_PATH=/data");
         mounted.run(ctx -> {
@@ -54,6 +53,11 @@ class ProfileIsolationTest {
             assertThat(env.getProperty("trade.seed", Boolean.class)).isFalse();
             assertThat(env.getProperty("trade.redis", Boolean.class)).isFalse();
             assertThat(env.getProperty("spring.datasource.url")).startsWith("jdbc:h2:file:/data/");
+        });
+        // 升级前已配置邀请码的服务与全新服务都应公开注册。
+        mounted.withPropertyValues("REGISTRATION_CODE=old").run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(ProfileGuard.requiresInvite(ctx.getEnvironment())).isFalse();
         });
         for (String override : new String[]{"spring.datasource.url=jdbc:h2:mem:temp", "trade.seed=true",
                 "trade.redis=true", "springdoc.swagger-ui.enabled=true", "spring.profiles.active=local,railway"}) {

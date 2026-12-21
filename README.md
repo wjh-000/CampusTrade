@@ -8,7 +8,7 @@
 
 ## 第十四阶段 · Railway 免费托管
 
-[部署步骤](docs/运行与部署.md#第十四阶段) · [低内存镜像](Dockerfile.railway) · [重建验收](scripts/verify-railway.py)。免费展示版只运行一个服务，使用 H2 文件库和挂载到 `/data` 的持久卷。访客可浏览，新用户凭邀请码注册，交易仅支持面交。不要导入真实个人资料。免费服务可能休眠或因额度耗尽停止，仓库本身不提供在线站点。
+[部署步骤](docs/运行与部署.md#第十四阶段) · [低内存镜像](Dockerfile.railway) · [重建验收](scripts/verify-railway.py)。免费展示版只运行一个服务，使用 H2 文件库和挂载到 `/data` 的持久卷。访客可浏览，扫码打开公网首页，点「立即注册」，填写账号、密码、昵称和学校或校区即可注册，交易仅支持面交。不要导入真实个人资料。免费服务可能休眠或因额度耗尽停止，仓库本身不提供在线站点。
 
 ## 第十三阶段 · 没有服务器也能演练上线
 
@@ -20,7 +20,7 @@
 
 双击 `share.cmd`，在电脑打开 `tmp/share/index.html`，扫描当前手机通用入口。首次使用需联网安装分享依赖。只使用临时测试资料，Tunnelmole 生成的域名可能包含网络出口 IP。结束时双击 `stop-share.cmd`。
 
-- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/fc780bc1148b97f6b54db187f9aaa80e8413503f/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
+- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/6479fab5ed1f0a97f617f393cd6f03eacbe9a664/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
 - [实测与局限](docs/05-验收与接口.md#第十二阶段公网测速) · [启动及发布说明](docs/运行与部署.md#第十二阶段公网加速)。三轮手机宽度浏览器首张商品卡可见的中位数为 3.37 秒。免费线路可能波动，当前电脑需在线。
 
 ## 第十一阶段 · 受邀体验

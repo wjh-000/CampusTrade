@@ -143,6 +143,10 @@ function openAccount() {
   })
   modal.value = user.value ? 'profile' : 'login'
 }
+function openRegistration() {
+  openAccount()
+  modal.value = 'register'
+}
 async function authenticate(name?: string) {
   if (busy.value) return
   busy.value = true
@@ -155,7 +159,7 @@ async function authenticate(name?: string) {
       return
     }
     if (modal.value === 'register' && !name) {
-      const input = config.value?.pilot ? { ...credentials, inviteCode: inviteCode.value } : credentials
+      const input = config.value?.inviteRequired ? { ...credentials, inviteCode: inviteCode.value } : credentials
       await api('/auth/register', 'POST', input)
       inviteCode.value = ''
     }
@@ -272,7 +276,12 @@ onUnmounted(() => clearInterval(timer))
         <p>让闲置找到新主人，好物就在同学身边。</p>
         <div class="row">
           <button class="primary" @click="go('publish')"><Plus />发布闲置</button>
-          <button class="soft" @click="go('mine')">我的发布</button>
+          <button
+            v-if="!user && config?.pilot && !config.inviteRequired"
+            class="soft"
+            @click="openRegistration"
+          >立即注册</button>
+          <button v-else class="soft" @click="go('mine')">我的发布</button>
         </div>
       </div>
     </section>
@@ -330,7 +339,7 @@ onUnmounted(() => clearInterval(timer))
   <footer class="wrap row between">
     <span>CampusTrade · 校园二手交易平台</span>
     <button class="link" @click="go('help')">校园助手</button>
-    <a href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
+    <a v-if="config && !config.pilot" href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
   </footer>
 
   <Editor
@@ -378,7 +387,7 @@ onUnmounted(() => clearInterval(timer))
           @change="uploadAvatar"
       /></label>
       <template v-if="modal !== 'login'">
-        <label v-if="modal === 'register' && config?.pilot">
+        <label v-if="modal === 'register' && config?.inviteRequired">
           注册邀请码
           <input v-model.trim="inviteCode" type="password" autocomplete="off"
             placeholder="请向邀请你试用的同学索取" required maxlength="64" />
