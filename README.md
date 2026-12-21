@@ -6,11 +6,17 @@
 
 [快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/db/migration) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
 
+## 第十三阶段 · 没有服务器也能演练上线
+
+带 JAR 的 Windows 交付包双击 `preview.cmd`，从源码克隆后请先运行 `build.cmd`。需要 Java 17+ 和 Python 3.10+。看到邀请码后打开 [本机试用页](http://127.0.0.1:18083/)，用普通窗口和无痕窗口分别注册，完成一次面交。首次市集为空，退出清空本次数据。
+
+[分步指南](docs/运行与部署.md#第十三阶段) · [演练脚本](scripts/verify-prod.py) · [Actions 验收](https://github.com/wjh-000/CampusTrade/actions/workflows/compose.yml)。独立部署配置启用 MySQL 8.4、Redis 和应用容器，限制注册，关闭在线接口文档和模拟钱包，提供备份、隔离恢复和可选更新。仓库和临时验收机均不托管长期网站。
+
 ## 第十二阶段 · 异地访问加速
 
 双击 `share.cmd`，在电脑打开 `tmp/share/index.html`，扫描当前手机通用入口。首次使用需联网安装分享依赖。只使用临时测试资料，Tunnelmole 生成的域名可能包含网络出口 IP。结束时双击 `stop-share.cmd`。
 
-- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/b7fa1faabfb83dae1a16a132df7c5a25897f4f4f/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
+- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/fc780bc1148b97f6b54db187f9aaa80e8413503f/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
 - [实测与局限](docs/05-验收与接口.md#第十二阶段公网测速) · [启动及发布说明](docs/运行与部署.md#第十二阶段公网加速)。三轮手机宽度浏览器首张商品卡可见的中位数为 3.37 秒。免费线路可能波动，当前电脑需在线。
 
 ## 第十一阶段 · 受邀体验

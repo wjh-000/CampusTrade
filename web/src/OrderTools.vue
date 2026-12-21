@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { showWallet } from './api'
 import { computed, ref } from 'vue'
 import { Star, Wallet } from 'lucide-vue-next'
 import { api, date, money, states, toast, user, type Order } from './api'
@@ -58,7 +59,7 @@ async function submit() {
   <div class="order-tools row between">
     <div>
       <strong>{{
-        info?.payment ? states[info.payment] : complete ? '线下付款' : '未使用模拟钱包'
+        info?.payment ? states[info.payment] : complete || !showWallet ? '线下付款' : '未使用模拟钱包'
       }}</strong>
       <small v-if="eligible && !info?.serviceState">售后截止 {{ date(protectedUntil) }}</small>
       <small v-if="info?.serviceState">{{ states[info.serviceState] }}</small>
@@ -66,14 +67,14 @@ async function submit() {
     <div class="row">
       <button class="link" @click="modal = 'credit'">对方信用</button>
       <button
-        v-if="buyer && order.status === 'ACCEPTED' && !info?.payment"
+        v-if="showWallet && buyer && order.status === 'ACCEPTED' && !info?.payment"
         class="soft"
         :disabled="busy"
         @click="openPayment"
       >
         <Wallet />模拟支付
       </button>
-      <button v-if="buyer && info?.payment === 'PROTECTED'" class="link" @click="modal = 'release'">
+      <button v-if="showWallet && buyer && info?.payment === 'PROTECTED'" class="link" @click="modal = 'release'">
         提前结算
       </button>
       <button v-if="info?.serviceState" class="soft" @click="modal = 'support'">

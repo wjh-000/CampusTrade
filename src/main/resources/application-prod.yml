@@ -1,0 +1,9 @@
+# 仅叠加在 mysql 上。应用端口只允许宿主机上的 Caddy 访问。
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+server:
+  forward-headers-strategy: framework
+  shutdown: graceful

@@ -25,6 +25,24 @@ class ProfileIsolationTest {
             .withUserConfiguration(ProfileGuard.class);
 
     @Test
+    void pilotRequiresMysqlCodeAndPrivateDocs() {
+        var pilot = runner.withPropertyValues("spring.profiles.active=mysql,prod");
+        pilot.run(ctx -> assertThat(ctx).hasFailed());
+        pilot.withPropertyValues("REGISTRATION_CODE=short").run(ctx -> assertThat(ctx).hasFailed());
+        String code = "REGISTRATION_CODE=test-only-registration";
+        runner.withPropertyValues("spring.profiles.active=local,prod", code)
+                .run(ctx -> assertThat(ctx).hasFailed());
+        pilot.withPropertyValues(code, "springdoc.api-docs.enabled=true")
+                .run(ctx -> assertThat(ctx).hasFailed());
+        pilot.withPropertyValues(code).run(ctx -> assertThat(ctx).hasNotFailed());
+        var preview = runner.withPropertyValues("spring.profiles.active=local,preview", code);
+        preview.run(ctx -> assertThat(ctx).hasNotFailed());
+        preview.withPropertyValues("server.address=0.0.0.0").run(ctx -> assertThat(ctx).hasFailed());
+        preview.withPropertyValues("spring.datasource.url=jdbc:h2:file:./data/campus")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
     void defaultProfileKeepsLocalDemo() {
         runner.run(context -> {
             assertThat(context).hasNotFailed();

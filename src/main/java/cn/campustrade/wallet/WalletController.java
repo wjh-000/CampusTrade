@@ -5,9 +5,11 @@ import cn.campustrade.model.Account;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+@Profile("!prod & !preview")
 @RestController
 @Tag(name = "09 模拟钱包（无真实资金）")
 @RequestMapping("/api/wallet")

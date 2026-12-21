@@ -1,4 +1,9 @@
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
+
+// 配置未加载时隐藏模拟交易入口，最终权限由服务端判定。
+export type PublicConfig = { demo: boolean; expireMinutes: number; pilot: boolean }
+export const config = ref<PublicConfig>()
+export const showWallet = computed(() => config.value?.pilot === false)
 
 export interface Account {
   id: number

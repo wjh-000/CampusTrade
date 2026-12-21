@@ -77,8 +77,8 @@ class CampusIntegrationTest {
     @Test void publicExpiryMatchesNewOrder() throws Exception {
         var response = mvc.perform(get("/api/config")).andExpect(status().isOk()).andReturn().getResponse();
         JsonNode config = json.readTree(response.getContentAsByteArray()).path("data");
-        // 接口只公开演示开关与期限，不把服务器的其他配置输出给访客。
-        assertEquals(json.readTree("{\"demo\":true,\"expireMinutes\":7}"), config);
+        // 接口只公开演示开关、期限与试用标记，不把服务器的其他配置输出给访客。
+        assertEquals(json.readTree("{\"demo\":true,\"expireMinutes\":7,\"pilot\":false}"), config);
         var order = service.place(buyer, request());
         assertEquals(7 * 60_000L, order.expiresAt - order.createdAt);
     }

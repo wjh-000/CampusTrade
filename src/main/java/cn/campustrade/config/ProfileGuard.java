@@ -19,6 +19,27 @@ public class ProfileGuard {
             if (local == mysql) {
                 throw new IllegalStateException("请在 local 和 mysql 中选择一个运行环境，不能同时启用");
             }
+            boolean preview = env.matchesProfiles("preview");
+            boolean prod = env.matchesProfiles("prod");
+            if (preview || prod) {
+                String url = env.getRequiredProperty("spring.datasource.url");
+                String pool = env.getProperty("spring.datasource.hikari.jdbc-url", url);
+                if (preview && (!local || !url.startsWith("jdbc:h2:mem:") || !pool.equals(url)
+                        || !"127.0.0.1".equals(env.getProperty("server.address")))) {
+                    throw new IllegalStateException("preview 仅限本机内存演练");
+                }
+                if (prod && (!mysql || !url.startsWith("jdbc:mysql:") || !pool.startsWith("jdbc:mysql:"))) {
+                    throw new IllegalStateException("prod 仅支持 MySQL");
+                }
+                String code = env.getProperty("REGISTRATION_CODE", "");
+                if (env.getRequiredProperty("trade.seed", Boolean.class) || !code.matches("[A-Za-z0-9_-]{16,64}")) {
+                    throw new IllegalStateException("试用模式须关闭演示数据，并配置 16 至 64 位随机注册邀请码");
+                }
+                if (env.getProperty("springdoc.api-docs.enabled", Boolean.class, true)
+                        || env.getProperty("springdoc.swagger-ui.enabled", Boolean.class, true)) {
+                    throw new IllegalStateException("prod 必须关闭接口文档");
+                }
+            }
             if (env.getRequiredProperty("trade.seed", Boolean.class)) {
                 String url = env.getProperty("spring.datasource.url", "");
                 String poolUrl = env.getProperty("spring.datasource.hikari.jdbc-url", url);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { showWallet } from './api'
 import { newRequestId } from './requestId'
 import { defineAsyncComponent, ref, reactive, onMounted, computed } from 'vue'
 import {
@@ -659,7 +660,7 @@ onMounted(() => {
               @input="changeQuantity"
           /></label>
           <small>
-            校内面交。卖家接单后可选模拟钱包支付，或保留线下付款。
+            校内面交。{{ showWallet ? '卖家接单后可选模拟钱包支付，或保留线下付款。' : '请当面验货，平台不收款，请勿提前转账。' }}
             <template v-if="expireMinutes"
               >卖家需在下单后 {{ expireMinutes }} 分钟内接单，逾期自动取消。</template
             >

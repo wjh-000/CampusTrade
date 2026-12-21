@@ -13,7 +13,7 @@ import {
   Plus,
   X,
 } from 'lucide-vue-next'
-import { api, user, toast, message, clearSession, type Account } from './api'
+import { config, showWallet, type PublicConfig, api, user, toast, message, clearSession, type Account } from './api'
 const Enrollment = defineAsyncComponent(() => import('./Enrollment.vue'))
 const HelpDesk = defineAsyncComponent(() => import('./HelpDesk.vue'))
 import Modal from './Modal.vue'
@@ -87,8 +87,7 @@ watch(() => user.value?.id, refreshAvatar)
 const query = ref('')
 const submitted = ref('')
 const revision = ref(0)
-type PublicConfig = { demo: boolean; expireMinutes: number }
-const config = ref<PublicConfig>()
+const inviteCode = ref('')
 const unread = ref(0)
 const chatCount = ref(0)
 const selected = ref<number>()
@@ -134,6 +133,7 @@ function home() {
   go('market')
 }
 function openAccount() {
+  inviteCode.value = ''
   message.value = ''
   Object.assign(credentials, {
     username: '',
@@ -154,7 +154,11 @@ async function authenticate(name?: string) {
       toast('个人信息已更新')
       return
     }
-    if (modal.value === 'register' && !name) await api('/auth/register', 'POST', credentials)
+    if (modal.value === 'register' && !name) {
+      const input = config.value?.pilot ? { ...credentials, inviteCode: inviteCode.value } : credentials
+      await api('/auth/register', 'POST', input)
+      inviteCode.value = ''
+    }
     const session = await api<{ token: string; user: Account }>(
       '/auth/login',
       'POST',
@@ -309,7 +313,7 @@ onUnmounted(() => clearInterval(timer))
     />
     <Enrollment v-else-if="view === 'enrollment'" :key="revision" />
     <HelpDesk v-else-if="view === 'help'" :key="revision" />
-    <WalletPanel v-else-if="view === 'wallet'" :key="revision" />
+    <WalletPanel v-else-if="showWallet && view === 'wallet'" :key="revision" />
     <Reports v-else-if="view === 'reports'" :key="revision" :admin="false" />
     <Reputation v-else-if="view === 'reputation' && user" :key="revision" :id="user.id" />
     <Board
@@ -374,6 +378,11 @@ onUnmounted(() => clearInterval(timer))
           @change="uploadAvatar"
       /></label>
       <template v-if="modal !== 'login'">
+        <label v-if="modal === 'register' && config?.pilot">
+          注册邀请码
+          <input v-model.trim="inviteCode" type="password" autocomplete="off"
+            placeholder="请向邀请你试用的同学索取" required maxlength="64" />
+        </label>
         <label>昵称<input v-model.trim="credentials.nickname" maxlength="32" required /></label>
         <label
           >学校或校区<input
@@ -402,7 +411,7 @@ onUnmounted(() => clearInterval(timer))
       {{ modal === 'login' ? '没有账号？立即注册' : '已有账号？返回登录' }}
     </button>
     <div v-else class="profile-links">
-      <button class="soft" @click="go('wallet')">我的钱包</button>
+      <button v-if="showWallet" class="soft" @click="go('wallet')">我的钱包</button>
       <button v-if="user?.roleName === 'USER'" class="soft" @click="go('enrollment')">
         校园认证
       </button>

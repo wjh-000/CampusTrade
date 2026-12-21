@@ -7,6 +7,8 @@ import com.github.benmanes.caffeine.cache.*;
 import jakarta.servlet.http.*;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.core.env.Environment;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.*;
 import java.time.Duration;
@@ -18,7 +20,12 @@ public class RequestQuota implements WebMvcConfigurer, HandlerInterceptor {
             .expireAfterWrite(Duration.ofSeconds(60)).build();
     private final ObjectMapper json;
 
-    public RequestQuota(ObjectMapper json) { this.json = json; }
+    private final boolean pilot;
+
+    public RequestQuota(ObjectMapper json, Environment env) {
+        this.json = json;
+        this.pilot = env.matchesProfiles("prod", "preview");
+    }
 
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(this).addPathPatterns("/api/auth/login","/api/auth/register","/api/orders",
@@ -27,10 +34,13 @@ public class RequestQuota implements WebMvcConfigurer, HandlerInterceptor {
 
     public boolean preHandle(HttpServletRequest req,HttpServletResponse res,Object handler) throws java.io.IOException {
         if (!"POST".equals(req.getMethod()) && !"PUT".equals(req.getMethod())) return true;
-        String path = req.getRequestURI();
+        // 根据匹配到的路由限流，登录和注册不能通过切换账号重置 IP 配额。
+        String path = String.valueOf(req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        String actor = auth!=null && auth.getPrincipal() instanceof Account a ? "u"+a.id : req.getRemoteAddr();
-        int max = path.endsWith("/vision") ? 12 : path.contains("/auth/") ? 60 : 40;
+        boolean credentials = path.startsWith("/api/auth/");
+        String actor = !credentials && auth!=null && auth.getPrincipal() instanceof Account a ? "u"+a.id : req.getRemoteAddr();
+        int max = path.endsWith("/vision") ? 12 : credentials ? 60 : 40;
+        if (pilot && credentials) max = path.endsWith("/register") ? 5 : 15;
         if (windows.get(actor+":"+path,k -> new AtomicInteger()).incrementAndGet()<=max) return true;
         res.setStatus(429);
         res.setHeader("Retry-After","60");

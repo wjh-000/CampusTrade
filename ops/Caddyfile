@@ -1,0 +1,11 @@
+# 在宿主机运行 Caddy。把域名替换为自己已解析的域名。
+trade.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:18081 {
+        # 覆盖外部传入的代理头，避免来访者自行指定限流地址。
+        header_up -Forwarded
+        header_up -X-Forwarded-Prefix
+        header_up -X-Forwarded-Port
+        header_up X-Forwarded-For {remote_host}
+    }
+}

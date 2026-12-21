@@ -6,6 +6,17 @@ on:
 permissions:
   contents: read
 jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify isolated MySQL 8.4 pilot, offline checkout and backup recovery
+        run: python3 scripts/verify-prod.py
+      - name: Validate proxy config without issuing certificates
+        run: docker run --rm --network none -v "$PWD/ops/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 25

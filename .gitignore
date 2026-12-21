@@ -16,6 +16,8 @@ __pycache__/
 /data/
 /uploads/
 /logs/
+/backups/
+/.prod-state/
 /tmp/
 *.db
 *.db.*

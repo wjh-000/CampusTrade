@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { showWallet } from './api'
 import { ref, onMounted, watch } from 'vue'
 import { Bell, Inbox } from 'lucide-vue-next'
 import { api, date, states, money, toast, type Order, type Notice, type Page } from './api'
@@ -126,7 +127,7 @@ onMounted(() => load())
       >
         {{ name }}
       </button>
-      <button v-if="!admin" class="current" @click="emit('wallet')">我的钱包</button>
+      <button v-if="showWallet && !admin" class="current" @click="emit('wallet')">我的钱包</button>
     </div>
     <div v-else class="section row between">
       <span>共 {{ total }} 条交易通知</span><button class="link" @click="read()">全部已读</button>

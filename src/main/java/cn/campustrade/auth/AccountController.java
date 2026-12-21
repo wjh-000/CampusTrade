@@ -1,6 +1,8 @@
 package cn.campustrade.auth;
 
 import cn.campustrade.common.Api;
+import cn.campustrade.common.Problem;
+import org.springframework.core.env.Environment;
 import cn.campustrade.config.OrderTiming;
 import cn.campustrade.mapper.AccountMapper;
 import cn.campustrade.model.Account;
@@ -19,8 +21,12 @@ public class AccountController {
     private final AccountService service;
     private final AccountMapper users;
     private final OrderTiming timing;
+    private final boolean pilot;
+    private final String registrationCode;
 
-    public AccountController(AccountService service, AccountMapper users, OrderTiming timing) {
+    public AccountController(AccountService service, AccountMapper users, OrderTiming timing, Environment env) {
+        this.pilot = env.matchesProfiles("prod", "preview");
+        this.registrationCode = env.getProperty("REGISTRATION_CODE", "");
         this.service = service;
         this.users = users;
         this.timing = timing;
@@ -28,7 +34,8 @@ public class AccountController {
 
     public record Register(@NotNull @Pattern(regexp = "[a-zA-Z0-9_]{3,24}") String username,
                            @NotBlank @Size(min=8, max=64) String password,
-                           @NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus) {}
+                           @NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus,
+                           @Size(max=64) String inviteCode) {}
     public record Login(@NotBlank @Size(max=32) String username, @NotBlank @Size(max=64) String password) {}
     public record Profile(@NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus) {}
 
@@ -36,15 +43,19 @@ public class AccountController {
     @Value("${trade.invited:false}")
     private boolean invited;
 
-    public record PublicConfig(boolean demo, int expireMinutes) {}
+    public record PublicConfig(boolean demo, int expireMinutes, boolean pilot) {}
 
     @GetMapping("/config")
     public Api<PublicConfig> config(@Value("${trade.seed}") boolean demo) {
-        return Api.ok(new PublicConfig(demo && !invited, timing.expireMinutes()));
+        return Api.ok(new PublicConfig(demo && !invited, timing.expireMinutes(), pilot));
     }
 
     @PostMapping("/auth/register")
     public Api<Account> register(@Valid @RequestBody Register req) {
+        // 注册码只限制新账号，不参与登录，也不进入用户表及公开配置。
+        if (pilot && !registrationCode.equals(req.inviteCode())) {
+            throw new Problem(403, "INVITE_REQUIRED", "请向邀请人获取有效的注册邀请码");
+        }
         return Api.ok(service.create(req.username, req.password, req.nickname, req.campus, "USER"));
     }
 
