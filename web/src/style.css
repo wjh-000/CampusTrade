@@ -389,6 +389,21 @@ nav b {
   margin-bottom: 16px;
   border-radius: 14px;
   flex-wrap: wrap;
+  align-items: end;
+}
+.filters label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  color: #525f78;
+}
+.filters [aria-invalid="true"] {
+  border-color: #a3311a;
+}
+.filters .alert {
+  flex-basis: 100%;
+  margin-top: 0;
 }
 .filters input,
 .filters select {
@@ -809,8 +824,13 @@ summary {
     padding: 7px 12px;
     font-size: 14px;
   }
-  .filters input {
-    width: 95px;
+  .filters label {
+    flex: 1 1 27%;
+  }
+  .filters input,
+  .filters select {
+    width: 100%;
+    padding-inline: 6px;
   }
   .filters {
     gap: 6px;

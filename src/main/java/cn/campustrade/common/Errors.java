@@ -37,10 +37,18 @@ class Errors {
         if (e instanceof NoResourceFoundException) return reply(404, "NOT_FOUND", "资源不存在");
         if (e instanceof MethodArgumentNotValidException validation) {
             var field = validation.getBindingResult().getFieldError();
-            if (field != null && "quantity".equals(field.getField())) {
-                return reply(400, "INVALID", QUANTITY_HINT);
-            }
-            return reply(400, "INVALID", field == null ? "参数错误" : field.getField() + " " + field.getDefaultMessage());
+            if (field == null) return reply(400, "INVALID", "参数错误");
+            // 注册和编辑资料使用相同的字段提示，不向用户展示正则表达式和内部字段名。
+            String hint = switch (field.getField()) {
+                case "quantity" -> QUANTITY_HINT;
+                case "username" -> "账号请填写 3 到 24 位英文字母、数字或下划线";
+                case "password" -> "密码请填写 8 到 64 个字符，不能全为空格";
+                case "nickname" -> "请填写昵称，最多 32 个字符，不能全为空格";
+                case "campus" -> "请填写学校或校区，最多 48 个字符，不能全为空格";
+                case "inviteCode" -> "注册邀请码最多 64 个字符";
+                default -> field.getField() + " " + field.getDefaultMessage();
+            };
+            return reply(400, "INVALID", hint);
         }
         // 解码失败时还没有请求对象。只读字段路径，避免把原始输入和异常详情回显给客户端。
         if (e instanceof HttpMessageNotReadableException && e.getCause() instanceof JsonMappingException mapping

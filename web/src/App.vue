@@ -51,7 +51,7 @@ watch(
     suggestions.value = []
     if (text.trim() && text !== submitted.value)
       debounce = window.setTimeout(async () => {
-        const result = await api<string[]>('/items/suggest?q=' + encodeURIComponent(text))
+        const result = await api<string[]>('/items/suggest?q=' + encodeURIComponent(text)).catch(() => [])
         if (query.value === text) suggestions.value = result
       }, 240)
   },
@@ -83,7 +83,7 @@ async function uploadAvatar(event: Event) {
   await refreshAvatar()
   toast('头像已更新')
 }
-watch(() => user.value?.id, refreshAvatar)
+watch(() => user.value?.id, () => refreshAvatar().catch(() => { /* 网络失败时保留昵称首字 */ }))
 const query = ref('')
 const submitted = ref('')
 const revision = ref(0)
@@ -150,6 +150,7 @@ function openRegistration() {
 async function authenticate(name?: string) {
   if (busy.value) return
   busy.value = true
+  let registered = false
   try {
     const { nickname, campus, username, password } = credentials
     if (modal.value === 'profile' && !name) {
@@ -161,7 +162,10 @@ async function authenticate(name?: string) {
     if (modal.value === 'register' && !name) {
       const input = config.value?.inviteRequired ? { ...credentials, inviteCode: inviteCode.value } : credentials
       await api('/auth/register', 'POST', input)
+      // 注册和登录是两次独立提交。只对已确认的注册切换到登录，避免重复创建账号。
+      registered = true
       inviteCode.value = ''
+      if (modal.value === 'register') modal.value = 'login'
     }
     const session = await api<{ token: string; user: Account }>(
       '/auth/login',
@@ -174,6 +178,12 @@ async function authenticate(name?: string) {
     home()
     toast('欢迎，' + user.value.nickname)
     refreshCount()
+  } catch {
+    // 其他接口错误已由 api 展示。自动登录异常时补充明确的下一步。
+    if (registered) {
+      credentials.password = ''
+      toast('注册成功，自动登录未完成。请重新输入密码登录')
+    }
   } finally {
     busy.value = false
   }
@@ -190,13 +200,13 @@ async function refreshCount() {
   const id = user.value?.id
   if (!id) return
   const version = ++counterVersion
-  const [count, chats] = await Promise.all([
+  const [count, chats] = await Promise.allSettled([
     api<number>('/notices/unread'),
     api<number>('/chats/unread'),
   ])
   if (id === user.value?.id && version === counterVersion) {
-    unread.value = count
-    chatCount.value = chats
+    if (count.status === 'fulfilled') unread.value = count.value
+    if (chats.status === 'fulfilled') chatCount.value = chats.value
   }
 }
 watch(user, (value) => {
@@ -210,7 +220,12 @@ watch(user, (value) => {
 })
 onMounted(async () => {
   void api<PublicConfig>('/config').then(value => { config.value = value }).catch(() => {})
-  if (sessionStorage.getItem('ct-token')) user.value = await api<Account>('/me')
+  const token = sessionStorage.getItem('ct-token')
+  if (token) {
+    const account = await api<Account>('/me').catch(() => undefined)
+    // 旧会话恢复期间用户可能已经重新登录。
+    if (account && token === sessionStorage.getItem('ct-token')) user.value = account
+  }
   timer = window.setInterval(() => {
     if (!document.hidden && user.value) refreshCount()
   }, 15000)
@@ -410,6 +425,7 @@ onUnmounted(() => clearInterval(timer))
     <button
       v-if="modal !== 'profile'"
       class="link wide"
+      :disabled="busy"
       @click="
         () => {
           modal = modal === 'login' ? 'register' : 'login'

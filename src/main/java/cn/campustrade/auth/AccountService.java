@@ -24,10 +24,15 @@ public class AccountService {
         this.encoder = encoder;
     }
 
-    public Account create(String username, String password, String nickname, String campus, String role) {
+    // BCrypt 的上限以字节计，中文等多字节输入还需在字符数检查之后校验。
+    private static void checkPasswordLength(String password) {
         if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
             throw Problem.bad("密码 UTF-8 长度不能超过 72 字节");
         }
+    }
+
+    public Account create(String username, String password, String nickname, String campus, String role) {
+        checkPasswordLength(password);
         var user = new Account();
         user.username = username.toLowerCase(Locale.ROOT);
         user.passwordHash = passwords.encode(password);
@@ -44,6 +49,7 @@ public class AccountService {
     public record Session(String token, Account user) {}
 
     Session login(String username, String password) {
+        checkPasswordLength(password);
         var user = users.selectOne(new QueryWrapper<Account>().eq("username", username.toLowerCase(Locale.ROOT)));
         if (user == null || !user.enabled || !passwords.matches(password, user.passwordHash)) {
             throw new Problem(401, "BAD_LOGIN", "账号、密码错误或账号已停用");

@@ -80,7 +80,7 @@ public class CatalogService {
         });
     }
 
-    private static void validateSearch(String q, BigDecimal min, BigDecimal max) {
+    static void validateSearch(String q, BigDecimal min, BigDecimal max) {
         // 先检查各项，再比较上下限。两端相等表示只查这一价格的商品。
         if (q.length() > MAX_KEYWORD_LENGTH) {
             throw Problem.bad("搜索关键词长度不能超过 " + MAX_KEYWORD_LENGTH + "，请缩短后重试");

@@ -9,7 +9,7 @@ h1{margin:0 0 24px;font-size:28px;line-height:1.45}h2{color:#244dca;font-size:21
 table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;border:1px solid #dce3ed;text-align:left;vertical-align:top}th{background:#edf3ff}blockquote{margin:20px 0;padding:1px 18px;border-left:4px solid #3459ed;background:#f2f6ff}details{padding:12px 0;border-bottom:1px solid #e1e7f6}summary{cursor:pointer;font-weight:600}a{color:#2756d7}
 @media(max-width:800px){main{display:block;padding:10px}aside{position:static;padding:12px}aside a,button{display:inline-block}article{padding:18px}table{display:block;overflow:auto}td{min-width:110px}}
 @media print{aside{display:none}main{display:block}article{break-before:page;box-shadow:none}h2,summary{break-after:avoid}tr{break-inside:avoid}}
-</style></head><body><main><aside><b>CampusTrade</b><p>校园交易 · 开发与面试</p><a href="#part1">01 零基础友好项目介绍</a><a href="#part2">02 全部知识点与技巧拆解</a><a href="#part3">03 全套面试问答库</a><a href="#part4">04 面试口述稿</a><a href="#part5">05 实测记录与接口速查</a><a href="#part6">06 工程化迭代记录</a>
+</style></head><body><main><aside><b>CampusTrade</b><p>校园交易 · 开发与面试</p><a href="#part1">01 零基础友好项目介绍</a><a href="#part2">02 全部知识点与技巧拆解</a><a href="#part3">03 全套面试问答库</a><a href="#part4">04 面试口述稿</a><a href="#part5">05 实测记录与接口速查</a><a href="#part6">06 工程化迭代记录</a><a href="#part7">质量评估与修复验证</a>
 <button onclick="expand(true)">展开全部回答</button><button onclick="expand(false)">收起回答，自测</button><button onclick="expand(true);window.print()">打印 / 保存为 PDF</button>
 </aside><div><article id="part1"><h1>01 零基础友好项目介绍</h1>
 <p><a href="https://github.com/wjh-000/CampusTrade">GitHub 源码</a> · <a href="https://github.com/wjh-000/CampusTrade#%E5%BF%AB%E9%80%9F%E5%90%AF%E5%8A%A8">启动指南</a> · <a href="https://github.com/wjh-000/CampusTrade/blob/main/docs/%E8%BF%90%E8%A1%8C%E4%B8%8E%E9%83%A8%E7%BD%B2.md">运行与部署手册</a></p>
@@ -1066,6 +1066,9 @@ cd CampusTrade
 <p>把程序和数据分开想象。Railway 运行程序，挂载的持久卷存放账号、商品、图片和订单。换一版程序时，只要继续使用原来的卷和密码，就能再打开原来的数据。配置好平台网址以后，自己的电脑可以关机。后台没人在用时可能睡眠，下一位访客要等程序启动。免费额度用完也会暂停。适合邀请同学测试，别用它保存唯一一份重要资料。</p>
 <h2>公网扫码注册</h2>
 <p>用手机扫描网站二维码，在首页点「立即注册」，填写账号、密码、昵称和学校或校区，提交后自动登录。旧用户可以继续登录。网址和二维码只负责打开网站，不包含密码或管理权限。独立的本机预览和 MySQL 封闭试用仍需邀请码。</p>
+<h2>一次交易遇到断网怎么办</h2>
+<p>把注册想成先办好校园卡，再拿卡进门。账号已经办好，登录时却突然断网，页面会提醒你注册成功并保留账号。重新输入密码就能登录，避免再注册一次。原来的登录凭证失效，也可以继续逛市集。</p>
+<p>筛选时，最低价和最高价始终有文字标签。填反了会在输入框下面提示，原来的商品继续显示。列表请求失败时，点「重试」会保留分类和页码。商品页先显示已经查到的商品和优惠，卖家名片稍后补上。具体测试过程见第七章。</p>
 </article><article id="part2"><h1>02 全部知识点与技巧拆解</h1>
 <p>阅读建议：先按“请求从哪里来、谁判断、写入哪里、失败如何恢复”读一遍，再拿源码对照。文中的 <code>类名.方法名</code> 可以用编辑器全局搜索定位。范围是本项目自己写的业务、前端、测试和交付脚本。框架底层、自动生成的 Maven Wrapper、锁文件中的传递依赖不逐行展开。</p>
 <h2>1. Java 17 语法和对象</h2>
@@ -3960,6 +3963,17 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </ul>
 <h2>82. 注册条件与身份权限</h2>
 <p>服务端用 ProfileGuard.requiresInvite 统一决定是否要求邀请码。/api/config 的 inviteRequired 字段让 Vue 决定显示哪些输入框，后端在创建账号前独立执行检查。旧的 pilot 字段继续控制模拟钱包。公开注册固定创建 USER 角色，重复账号返回 409，同一 IP 在 60 秒窗口内第六次注册请求返回 429，校园网共享出口也可能触发这个限制。</p>
+<h2>83. 从错误现场写出能反复运行的测试</h2>
+<ul>
+<li><strong>回归测试</strong>指改完代码后重演原来的操作，确认同一个问题不会再次出现。qa.py 给每组测试新开一个只能从本机访问的应用和内存数据库，程序关闭后数据消失，避免测试订单混进真实交易。</li>
+<li><strong>故障模拟</strong>用 Playwright 控制测试浏览器，只让指定请求断开、延迟或暂时失败。这样能分别观察注册尚未确认、注册成功但登录失败两种情况。</li>
+<li><strong>会话</strong>就是网站记住你已经登录的状态。凭证过期只影响需要身份的操作。公开读请求省去身份头，登录恢复时比对原凭证，避免较早发出的请求覆盖后来登录的用户。</li>
+<li><strong>重试与幂等</strong>。读取失败时可以再读一次。写入超时可能只是回信丢了，不能自动再发一遍。订单有请求编号，同一次购买意图重发时可找到原订单。</li>
+<li><strong>并行请求与乱序</strong>。名片和价格可以同时查，但名片慢不应挡住商品。网络会让回复顺序发生变化，系统只在请求序号和商品编号仍吻合时显示名片。未读数分别处理，让私信失败时站内通知仍能更新。</li>
+<li><strong>字符与字节</strong>。UTF-8 是把文字存成字节的编码。常见汉字通常占 3 字节。密码既要满足注册字符数要求，又要满足 BCrypt 密码处理的 72 字节上限。24 个「字」正好 72 字节，再加一个英文字母就会超限。</li>
+<li><strong>可访问性</strong>。持久标签始终说明输入的含义。aria-invalid 标明输入有误，aria-describedby 把提示和输入框关联起来，方便读屏软件朗读。</li>
+<li><strong>P95</strong> 是一组耗时中约 95% 的请求不超过的时间。样本少时容易波动。k6 在这里主要验证并发购买、库存和失败比例，不能据此估计全校同时使用的容量。</li>
+</ul>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
 <p>共 284 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
@@ -4314,6 +4328,11 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>303. 限制 JVM 堆大小就够了吗？</summary><p>还要给线程、直接内存和运行环境留空间。我把整个容器限制到 475 MiB，再跑注册、交易和重建流程。一次小流量验收不能证明能支撑校园高峰。</p>
 </details><details><summary>304. 访问网址为什么有时要等，订单会自动取消吗？</summary><p>平台空闲时可能让服务休眠。下一次请求要等程序启动。订单截止时间仍在数据库里，但扫描任务要等唤醒后才能补处理。如果要求准点通知，就需要持续运行的资源或独立调度服务。</p>
 </details><details><summary>305. 取消注册邀请码会开放管理员权限吗？</summary><p>不会。扫码只打开首页，注册时服务端把角色固定为普通用户。客户端额外传角色会被拒绝，普通用户请求管理员接口也会被拒绝。原来的限流和重复账号检查仍有效。追问怎么验证，我会在隔离容器里注册两名用户，检查角色、重复账号和超限响应，再让他们完成一笔面交订单。</p>
+</details><details><summary>306. 登录失效怎么会让游客也看不到商品？</summary><p>我在本地退出登录，再让浏览器带上已经失效的旧凭证访问首页。服务端在进入商品接口之前就检查了凭证，结果公开列表也收到 401。现在公开列表和登录注册都不发旧凭证，需要身份的接口继续验证。追问权限会不会放宽时，我会演示游客访问管理接口返回 401，普通用户访问返回 403。</p>
+</details><details><summary>307. 怎么处理注册后网络中断？能直接重试吗？</summary><p>我先确认是哪一步没有回信。注册已经成功，只有自动登录断了，就保留账号，提示重新输入密码。如果连注册结果也没收到，我会提示先核对，避免后台自动重发。追问怎么测，我在浏览器里只断开登录请求，再检查人工登录成功后注册请求总共只有一次。</p>
+</details><details><summary>308. 为什么商品页等了很久？如何证明改动有效？</summary><p>我给卖家名片单独加了 1.2 秒延迟，发现详情也跟着慢。现在优惠和收藏状态查好就可以展示详情，名片等返回再补。追问切换商品怎么办，我会让第一张名片故意晚到，验证它不能覆盖第二个商品。代码同时比较请求序号和当前商品编号。</p>
+</details><details><summary>309. 单元测试通过了，为什么还要测浏览器？</summary><p>接口可以正确拒绝填反的价格，但前端可能把用户原来的列表换成报错页。我用浏览器检查输入错误时不发请求，原列表还在，修正后才发请求。追问手机显示，我用三种宽度和长文本检查溢出，也会说明浏览器模拟还覆盖不了真机软键盘与微信内置浏览器。</p>
+</details><details><summary>310. 压测只有一个成功订单，是不是其他请求都失败了？</summary><p>要看商品库存。抢最后一件时，只有一个请求能扣到库存，其余人得到业务冲突才是正确结果。我还核对最终库存、重复提交和两个人同时取消后是否只补回一次。追问能支撑多少人时，我会展示并发规模、P95 和测试库类型，并明确没有做公网容量测试。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
 <h2>1 分钟 · 第十二阶段快速介绍</h2>
@@ -4410,6 +4429,16 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <p>有一个容易忽略的问题，容器自己的文件可能在重新部署时消失。所以我把数据库目录放在持久卷上，并在启动时检查真实挂载点。容器只在准备目录时使用管理员身份，正式运行 Java 时会切换到普通用户。我把注册方式和模拟功能分开管理。公网用户扫码后可以直接注册，服务端只允许新建普通账号。即使旧环境还保留邀请码，也不会影响注册。演示账号、模拟充值和接口文档仍然关闭。</p>
 <p>为了验证这套设计，我把容器限制为单核和 475 MiB 内存。测试里用两个用户走完发布、下单、接单和确认收货，再重建容器，重新登录并查询原订单。我也会检查缺少数据卷时能否及时阻止启动。只有实际完成平台部署后，才会把在线地址列入简历。</p>
 <p>最后我会说明边界。免费服务休眠时定时任务也会暂停，额度不足时可能无法访问，持久卷本身也不能防止误删除。将来面向真实校园用户时，我会优先考虑更稳定的资源、异地备份和监控。</p>
+<h2>交易平台的质量验证</h2>
+<h3>1 分钟</h3>
+<p>CampusTrade 是一个校园二手交易平台。为了验证它能不能顺利使用，我让买家和卖家在不同窗口里走完从发布到面交的流程，又在独立测试库里让八个人同时抢最后一件，确认只有一个订单成功。</p>
+<p>最值得讲的是网络异常。比如注册已经成功，自动登录却断网了。过去用户很容易再次注册。我把两个结果分开处理，保留账号，提示用户重新输入密码登录。商品详情也有类似问题，卖家名片慢就会拖住整个页面。现在先展示查好的商品和优惠，名片回来再补。最后我把这些操作写成自动化测试，以后改代码可以反复验证。</p>
+<h3>3 分钟</h3>
+<p>我做的 CampusTrade 支持闲置发布、搜索、私聊、预订和线下面交。后端用了 Java 和 Spring Boot，前端用了 Vue。为了知道它在真实操作下会遇到什么问题，我把测试分成接口、浏览器和并发三个层面。每组用一个新的内存数据库，关闭程序就会清空，不会给线上用户发消息，也不会占用他们的库存。</p>
+<p>接口层面，我会先看游客、普通买家和管理员分别能做什么。游客请求管理数据得到 401，意思是需要登录。买家登录后得到 403，意思是没有相应权限。管理员可以正常查看。我还会停用再恢复一个测试账号，确认旧凭证仍然不能用。另一个测试是密码长度，常见汉字用 UTF-8 编码通常占三个字节，所以还要测 72 字节刚好通过、73 字节被拒绝。</p>
+<p>浏览器层面，我遇到一个很容易漏掉的场景。新用户注册成功，紧接着自动登录请求断网，页面却还在注册表单。用户再点一次就会碰到重复账号。我把这两步分开，确认注册成功后切换到登录界面。测试里我只让登录断开一次，重新输入密码后核对注册请求始终只有一次。列表重试也一样，用户看的是第二页，就应该继续读第二页。</p>
+<p>性能方面，我单独给卖家名片增加 1.2 秒延迟，发现它拖慢了商品展示。商品价格和可选优惠需要核实，名片可以等一等。我修改了等待顺序，又用两个商品快速切换，确认先打开的页面不会把名片写到另一个商品上。这个实验能说明页面对慢请求更有韧性，不能用来承诺所有人的网络速度。</p>
+<p>最后，八个人抢最后一件只能成功一次，买卖双方同时取消也只应该补回一件。我既看响应，也查最终库存和订单数量。接下来我会补真机浏览器的输入体验测试，用接近真实规模的数据在独立环境做更长时间的性能测试。</p>
 </article><article id="part5"><h1>05 实测记录与接口速查</h1>
 <h2>第七至第十阶段 · 验收指南</h2>
 <p>默认演示访问 <a href="http://127.0.0.1:18093/">新版市集</a>，点击登录页的买家、卖家、管理员。使用不同窗口。先测试搜索，再发布测试商品，最后操作测试账号。启动与自动测试命令见运行与部署手册。</p>
@@ -7413,6 +7442,16 @@ git ls-remote origin refs/heads/main
 <p>在有 Docker 的 Linux 环境执行 <code>python3 scripts/verify-railway.py</code>，或查看 GitHub Actions 的 free 任务。它使用随机临时卷、密钥和本机端口。验证缺失卷时不启动、普通用户运行、平台动态端口、健康响应、注册限制、面交订单、替换容器后保留登录和已完成订单。此任务不会创建 Railway 账号、分配公网域名或消耗平台额度。实际部署后还要用手机流量测试 HTTPS 访问和休眠唤醒。</p>
 <h3>公网注册回归</h3>
 <p>用原二维码打开首页，点「立即注册」。表单只有账号、密码、昵称、学校或校区。已有账号也可从「登录」进入。free 任务不传 REGISTRATION_CODE，用两个普通账号验证面交、越权拒绝、重复注册和限流。pilot 任务继续覆盖缺码和错码。</p>
+<h2>七项质量回归</h2>
+<ol>
+<li>使用交付包根目录的 campus-trade.jar。源码用户先执行 build.cmd，或按 README 构建前端并用 Maven 打包后，给下面的命令添加 --jar target/campus-trade.jar。Python 需 3.10 及以上，Java 需 17 及以上。</li>
+<li>在项目根目录运行 <code>python scripts/qa.py smoke</code>。程序只监听本机随机端口，自动创建演示数据，用完关闭。看见 PASS smoke 表示交易和并发校验通过。</li>
+<li>浏览器组需要 Node.js、Edge 和 playwright-core。可在本地临时目录执行 <code>npm install --prefix tmp/qa-tools --no-save playwright-core</code>，在 PowerShell 设定 <code>$env:NODE_PATH=(Resolve-Path tmp/qa-tools/node_modules).Path</code>。接着运行 <code>python scripts/qa.py quality</code>。需要界面截图时先执行 <code>$env:CT_SHOTS='1'</code>，图片写入 tmp/。</li>
+<li>执行 <code>python scripts/qa.py phase-one phase-two phase-three phase-four phase-six phase-ten</code> 走完六组已有页面流程。交易、私聊、取货核验和管理账号均来自本地演示库。</li>
+<li>安装 k6 并加入 PATH，或将环境变量 K6_BIN 设为可执行文件的完整路径，再执行 <code>python scripts/qa.py load</code>。确认 checks 为 100%、flash_winners 为 1、http_req_failed 为 0%。预期内的库存冲突应返回 409。用 <code>python scripts/qa.py warm</code> 可以让同一个进程先预热两轮，再测三轮。</li>
+<li>输入 <code>python scripts/preview.py --test</code> 单独验证受邀试用模式。公网免邀请码的容器模式由 scripts/verify-railway.py 检查。测试脚本不接受公网地址。</li>
+</ol>
+<p>手工检查时可以把最低价填为 300、最高价填为 200，应该看到两个价格框的提示和原来的商品。把最低价改成 0，再点「应用筛选」，提示消失。详细结果和限制见第七章。</p>
 </article><article id="part6"><h1>06 工程化迭代记录</h1>
 <h2>首版已交付</h2>
 <p>版本 1.0.0，包含七个业务模块、预编译包、运行说明、前端、后端、数据库脚本、测试、Docker 部署文件和四份学习材料。基线的测试与已知限制见第 05 章。后续记录以这里最新的轮次为准。</p>
@@ -8572,4 +8611,158 @@ examples = {
 <li>web/src/App.vue 新增首页注册入口，web/src/api.ts 读取 inviteRequired。AccountController 和 ProfileGuard 分离注册条件与试用权限。</li>
 <li>ops/start-railway.sh 和 scripts/init-prod.py 不再要求或生成公网邀请码。scripts/pilot_smoke.py 分别验证开放和封闭两种情况。原域名、持久卷、管理员和既有账号均沿用。新增知识点 82 和面试题 305，两版口述稿同步调整。</li>
 </ul>
+<h2>七项质量回归与修复</h2>
+<ul>
+<li>以 2e06b7f 为基线。scripts/qa.py 按组启动临时应用，scripts/quality.cjs 检查失效登录、网络中断、价格校验、重试、长内容显示与慢响应。CampusIntegrationTest 补充注册、密码边界与两种搜索路径。</li>
+<li>web/src/api.ts 和 App.vue 拆分公开请求和身份恢复，区分注册与自动登录结果。Market.vue 和 style.css 保持筛选、页码和价格提示，卖家名片异步显示。</li>
+<li>AccountController、AccountService、Errors 统一资料和密码校验提示。DiscoverySearch 调用 CatalogService 的价格检查，不改表结构、库存事务和管理员权限。</li>
+<li>详见第七章、知识点 83、面试题 306–310 和两版质量验证口述稿。</li>
+</ul>
+</article><article id="part7"><h1>质量评估与修复验证</h1>
+<h2>先看结论</h2>
+<p>本轮以 2e06b7f 为对照版本。原有交易检查与六组界面流程均通过，但在模拟登录失效、断网、输入边界和慢请求时，新增检查中有 8 项未达到预期。修复后 13 项专项检查均通过，其中还包括公开读取重试与旧名片迟到两项保护性测试。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>观察与风险</th>
+<th>改动与复测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>功能</td>
+<td>发布、上传图片、收藏、私聊、预约、售后、评价、举报、优惠、候补和二维码取货可完成。注册成功后若自动登录中断，用户容易再次注册</td>
+<td>保留账号并切到登录。断开一次自动登录，随后手动登录成功，只发送一次注册请求</td>
+</tr>
+<tr>
+<td>UI 界面</td>
+<td>商品列表和弹窗能容纳长内容。价格输入后占位文字消失，很难分清上下限</td>
+<td>增加始终可见的价格标签、单位、错误说明和读屏提示。320、390、1280 像素宽度下，商品页、卡片、弹窗和详情内容的横向溢出都为 0 像素</td>
+</tr>
+<tr>
+<td>数据校验</td>
+<td>非法账号会显示正则表达式。登录与注册对超长中文密码的提示不同。两种搜索接口的错误提示也不同</td>
+<td>统一中文提示、校验全角空白资料，普通和关键词搜索共用价格检查。72 字节密码可以注册并登录，73 字节两个接口均返回 400</td>
+</tr>
+<tr>
+<td>权限流程</td>
+<td>失效凭证会连带阻止游客读取公开商品。原有管理员、普通用户和订单归属限制有效</td>
+<td>公开查询及登录注册不带旧凭证。主动注销后复用旧会话，商品可见且可重新登录。私有接口保留凭证校验，游客访问管理接口返回 401，买家返回 403，管理员返回 200</td>
+</tr>
+<tr>
+<td>边界与异常</td>
+<td>列表读取失败后，点击重试会丢掉分类或跳回第一页。反向价格区间会提交并丢失原列表</td>
+<td>模拟 500 后仍查询数码电子、仍重试第 2 页。最低价 300、最高价 200 时不发查询，修正后发 1 次。配置读取遇到 503 重试一次，注册无回执不自动重发</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>卖家名片影响商品详情显示。原版在名片延迟 1.2 秒时要等 1350 毫秒</td>
+<td>名片单独加载，价格和可用优惠仍先核实。最终版本同样延迟下，点击至内容可见 61 毫秒。切换商品后特意延迟送达旧名片，确认未污染新商品</td>
+</tr>
+<tr>
+<td>易用性</td>
+<td>网络中断后应明确告知哪一步完成，不能让用户猜测是否要重新注册</td>
+<td>注册已确认时明确提示登录，结果未知时提示核对。筛选支持保留原列表纠错。检查了键盘 Esc 关闭和错误提示，尚未开展真人可用性访谈</td>
+</tr>
+</tbody>
+</table>
+<h2>测试环境与证据</h2>
+<ul>
+<li>Windows 本机使用 Java 24 构建 Java 17 目标，Vue 类型检查和 Vite 构建通过。JUnit 运行 280 项，失败、错误、跳过均为 0。分享与隧道的 5 项离线测试通过。</li>
+<li>使用本机 Edge 浏览器和 Playwright 自动执行。原有 6 组脚本为 phase-one、phase-two、phase-three、phase-four、phase-six、phase-ten，另有 quality 专项。页面宽度由浏览器设定。极端商品包含 64 个连续标题字符、600 个描述字符、48 个地点字符、9,999,999.99 元价格和 9,999 件库存。</li>
+<li>每次运行都在随机本机端口启动独立应用，用 H2 内存库初始化演示数据。8 个买家抢 1 件，1 个成功、7 个冲突。买卖双方同时取消仅恢复 1 件。相同请求号并发提交 8 次只生成 1 张订单。非卖家编辑商品、无关买家取消他人订单均被拒绝。</li>
+<li>独立试用环境验证关闭文档、禁止默认演示登录、邀请码、注册频率限制、禁止模拟支付与完成线下面交。公开注册、低内存重建、MySQL 备份恢复及多服务联调由本次提交对应的 GitHub Actions 分别验证，运行记录见仓库 Actions 页。</li>
+</ul>
+<h2>性能测量</h2>
+<p>详情可见时间从浏览器脚本准备点击起，计到商品内容可见为止。仅在测试页面给名片请求加了 1200 毫秒固定延迟，比较的是前端等待顺序。名片仍需等待网络返回，不能将这次测量解读为整站加速倍数。</p>
+<p>用 k6 在本机跑短时并发。两个版本各测 3 轮，每轮都是新内存库。JVM 使用 180 MiB 堆上限，活动处理器数设为 1。每轮 4 个虚拟用户各跑 10 次搜索、普通下单和秒杀，含准备与核对共 133 个请求。每轮通过 121 项检查，意外失败为 0，秒杀限额 1 份正好 1 人成功，初始库存 80，最终库存 39。符合预期的 409 冲突计入业务正确响应。</p>
+<p>下表单位为毫秒。每轮先计算 P95，即约 95% 请求不超过的时间，再展示三轮 P95 的中位数与最小至最大范围。</p>
+<table>
+<thead>
+<tr>
+<th>请求</th>
+<th style="text-align:right">修改前中位数</th>
+<th style="text-align:right">修改前范围</th>
+<th style="text-align:right">修改后中位数</th>
+<th style="text-align:right">修改后范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>搜索</td>
+<td style="text-align:right">28.52</td>
+<td style="text-align:right">28.17–30.26</td>
+<td style="text-align:right">34.54</td>
+<td style="text-align:right">18.98–43.10</td>
+</tr>
+<tr>
+<td>普通下单</td>
+<td style="text-align:right">19.82</td>
+<td style="text-align:right">18.83–20.40</td>
+<td style="text-align:right">25.13</td>
+<td style="text-align:right">19.44–43.00</td>
+</tr>
+<tr>
+<td>秒杀</td>
+<td style="text-align:right">9.61</td>
+<td style="text-align:right">9.54–12.03</td>
+<td style="text-align:right">19.97</td>
+<td style="text-align:right">16.12–24.38</td>
+</tr>
+<tr>
+<td>全部 HTTP 请求</td>
+<td style="text-align:right">44.08</td>
+<td style="text-align:right">43.18–46.59</td>
+<td style="text-align:right">54.30</td>
+<td style="text-align:right">44.81–65.33</td>
+</tr>
+</tbody>
+</table>
+<p>冷启动后的首轮短测中，新版的各项中位数更高，秒杀差异最明显。为区分启动期和持续使用，另将两份应用放在同一目录，按新版、旧版、旧版、新版的顺序交叉运行。每个进程先用相同场景预热 2 轮，随后在同一进程内再测 3 轮。各轮采用独立账号和商品。下表是预热后每版 6 轮 P95 的中位数与范围。</p>
+<table>
+<thead>
+<tr>
+<th>请求</th>
+<th style="text-align:right">修改前中位数</th>
+<th style="text-align:right">修改前范围</th>
+<th style="text-align:right">修改后中位数</th>
+<th style="text-align:right">修改后范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>搜索</td>
+<td style="text-align:right">3.49</td>
+<td style="text-align:right">3.31–4.39</td>
+<td style="text-align:right">3.49</td>
+<td style="text-align:right">3.11–5.51</td>
+</tr>
+<tr>
+<td>普通下单</td>
+<td style="text-align:right">7.20</td>
+<td style="text-align:right">6.53–8.62</td>
+<td style="text-align:right">6.87</td>
+<td style="text-align:right">5.59–7.29</td>
+</tr>
+<tr>
+<td>秒杀</td>
+<td style="text-align:right">6.49</td>
+<td style="text-align:right">4.77–8.24</td>
+<td style="text-align:right">6.63</td>
+<td style="text-align:right">4.16–7.47</td>
+</tr>
+<tr>
+<td>全部 HTTP 请求</td>
+<td style="text-align:right">43.75</td>
+<td style="text-align:right">42.45–44.71</td>
+<td style="text-align:right">44.14</td>
+<td style="text-align:right">43.21–44.97</td>
+</tr>
+</tbody>
+</table>
+<p>预热后搜索中位数相同，普通下单和秒杀相差不到 0.4 毫秒。两版 12 轮正式测量的库存及错误率检查均通过。短测的库很小，测试机负载和运行时预热都可能影响结果。暂时无法归因冷启动差异，保留为观察项。后续可在固定资源上延长测量，并记录启动期的处理器、垃圾回收和数据库耗时。</p>
+<h2>复测入口与限制</h2>
+<p>按第五章「七项质量回归」准备环境。只查交易可运行 <code>python scripts/qa.py smoke</code>，只查异常和页面可运行 <code>python scripts/qa.py quality</code>。运行 <code>python scripts/qa.py load</code> 测首次并发，运行 <code>python scripts/qa.py warm</code> 测预热后并发，每组都会启动新库。</p>
+<p>公网仅做少量只读检查。未在真实用户库注册、写入订单或压测。未覆盖 iOS Safari、微信内置浏览器、实体手机的软键盘与摄像头、长时间高并发和跨地区弱网。二维码检查采用浏览器截图再识别，不能代表手机相机对焦。上线后的优先事项是用真机从扫码走到下单，并在独立的近真实规模数据库上做持续压测。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>

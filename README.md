@@ -4,7 +4,7 @@
 
 **Java 17 · Spring Boot 3 · Vue 3 · MySQL 8 · Redis**
 
-[快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/db/migration) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md)
+[快速启动](#快速启动) · [运行与部署手册](docs/运行与部署.md) · [数据库结构](src/main/resources/db/migration) · [测试与验收](docs/05-验收与接口.md) · [迭代记录](docs/06-迭代记录.md) · [七项质量评估](docs/07-质量评估.md)
 
 ## 第十四阶段 · Railway 免费托管
 
@@ -20,7 +20,7 @@
 
 双击 `share.cmd`，在电脑打开 `tmp/share/index.html`，扫描当前手机通用入口。首次使用需联网安装分享依赖。只使用临时测试资料，Tunnelmole 生成的域名可能包含网络出口 IP。结束时双击 `stop-share.cmd`。
 
-- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/6479fab5ed1f0a97f617f393cd6f03eacbe9a664/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
+- [静态资源版本](https://github.com/wjh-000/CampusTrade/tree/d2f62869cd0c4a292da5202786e19fd132d37398/assets)独立发布到 `codex/web-cdn`。jsDelivr 分发 Vue 分包、样式及 12 张 WebP 封面。邀请首页、动态接口、上传内容仍由本机提供。CDN 失败时可切回内置前端。
 - [实测与局限](docs/05-验收与接口.md#第十二阶段公网测速) · [启动及发布说明](docs/运行与部署.md#第十二阶段公网加速)。三轮手机宽度浏览器首张商品卡可见的中位数为 3.37 秒。免费线路可能波动，当前电脑需在线。
 
 ## 第十一阶段 · 受邀体验

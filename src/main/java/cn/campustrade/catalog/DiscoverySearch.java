@@ -60,9 +60,8 @@ public class DiscoverySearch {
             @RequestParam(required=false) Quality quality,@RequestParam(required=false) BigDecimal min,
             @RequestParam(required=false) BigDecimal max,@RequestParam(defaultValue="NEWEST") Sort sort,
             @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="8") int size) {
+        CatalogService.validateSearch(q, min, max);
         var intent=parse(q);
-        if ((min!=null && min.signum()<0)||(max!=null && max.signum()<0)||(min!=null && max!=null && min.compareTo(max)>0))
-            throw Problem.bad("请检查价格范围");
         var where=filter(intent).eq(category!=null,"category",category).eq(quality!=null,"quality",quality)
                 .ge(min!=null,"price",min).le(max!=null,"price",max);
         return Api.ok(Api.page(page,size,()->items.selectCount(where),limit->{

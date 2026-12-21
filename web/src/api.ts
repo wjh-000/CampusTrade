@@ -138,7 +138,12 @@ export function clearSession() {
 // 仅合并同一会话正在进行的读请求。拿到结果后立即释放，不缓存库存或用户数据。
 const pending = new Map<string, Promise<unknown>>()
 export function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
-  const token = sessionStorage.getItem('ct-token')
+  // 公开读和登录注册不需要旧凭证。携带失效的令牌会让认证过滤器先于公开接口返回 401。
+  const route = path.split('?', 1)[0]
+  const anonymous =
+    (method === 'GET' && (route === '/config' || /^\/items(?:\/(?:\d+|suggest|discover|hot))?$/.test(route))) ||
+    (method === 'POST' && (route === '/auth/login' || route === '/auth/register'))
+  const token = anonymous ? null : sessionStorage.getItem('ct-token')
   if (method !== 'GET' || !path.startsWith('/items/suggest?')) return request<T>(path, method, data, token)
   const key = JSON.stringify([token, path])
   const active = pending.get(key)
@@ -153,6 +158,7 @@ async function request<T>(path: string, method: string, data: unknown, token: st
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (data && !(data instanceof FormData)) headers.set('Content-Type', 'application/json')
   const read = method === 'GET'
+  const canRetry = () => token === null || token === sessionStorage.getItem('ct-token')
   // 写入超时不代表事务失败。注册、下单与支付等请求绝不自动重放。
   for (let attempt = 0; ; attempt++) {
     const controller = new AbortController()
@@ -169,9 +175,9 @@ async function request<T>(path: string, method: string, data: unknown, token: st
       return result.data as T
     } catch (e) {
       const interrupted = e instanceof TypeError || controller.signal.aborted
-      if (read && interrupted && attempt === 0 && token === sessionStorage.getItem('ct-token')) {
+      if (read && interrupted && attempt === 0 && canRetry()) {
         await new Promise(resolve => setTimeout(resolve, 450))
-        if (token === sessionStorage.getItem('ct-token')) continue
+        if (canRetry()) continue
       }
       if (interrupted) toast(read ? '网络较慢，请重试' : '未收到确认，请刷新核对结果后再操作')
       else toast(e instanceof SyntaxError ? '连接已失效，请重新扫码' : (e as Error).message)

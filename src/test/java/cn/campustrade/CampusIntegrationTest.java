@@ -374,6 +374,46 @@ class CampusIntegrationTest {
         assertEquals(json.readTree(response.getContentAsByteArray()), example, "文档示例不一致 " + expectedStatus);
     }
 
+    @ParameterizedTest
+    @CsvSource({"username,xy,账号", "nickname,'　',昵称", "campus,' ',学校或校区", "password,short,密码"})
+    void registrationGivesActionableHints(String field, String value, String hint) throws Exception {
+        var body = new HashMap<>(Map.of("username", "hint_user", "password", "Campus@123",
+                "nickname", "测试同学", "campus", "东校区"));
+        body.put(field, value);
+        mvc.perform(post("/api/auth/register").contentType("application/json").content(json.writeValueAsBytes(body)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(hint)));
+        assertEquals(0L, users.selectCount(new QueryWrapper<Account>().eq("username", "hint_user")));
+    }
+
+    @Test @Transactional
+    void utf8PasswordBoundaryIsConsistentAcrossRegistrationAndLogin() throws Exception {
+        var body = new HashMap<>(Map.of("username", "byte_limit", "password", "字".repeat(24),
+                "nickname", "同学", "campus", "校园"));
+        for (String action : List.of("register", "login")) {
+            if (action.equals("login")) {
+                body.remove("nickname");
+                body.remove("campus");
+            }
+            String path = "/api/auth/" + action;
+            body.put("password", "字".repeat(24) + "a");
+            mvc.perform(post(path).contentType("application/json").content(json.writeValueAsBytes(body)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("密码 UTF-8 长度不能超过 72 字节"));
+            body.put("password", "字".repeat(24));
+            mvc.perform(post(path).contentType("application/json").content(json.writeValueAsBytes(body)))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/items", "/api/items/discover"})
+    void bothSearchRoutesExplainInvalidPriceRange(String path) throws Exception {
+        mvc.perform(get(path).param("q", "相机").param("min", "20").param("max", "19.99"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("最低价不能高于最高价，请调整其中一项"));
+    }
+
     @Test void endpointsRequireAuthenticationAndRole() throws Exception {
         mvc.perform(get("/api/me")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/admin/users").header("Authorization", token("buyer"))).andExpect(status().isForbidden());

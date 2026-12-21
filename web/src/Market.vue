@@ -64,7 +64,17 @@ const emit = defineEmits<{ go: [string]; chat: [number]; login: []; changed: [] 
 const icons = [LayoutGrid, MonitorSmartphone, BookOpen, Coffee, Volleyball, Bike, Boxes]
 const tabs = { '': '全部', ...categories }
 const filters = reactive({ category: '', quality: '', min: '', max: '', sort: 'NEWEST' })
+const priceLabels = { min: '最低价', max: '最高价' } as const
 const expanded = ref(false)
+const requestedPage = ref(1)
+const priceError = computed(() => {
+  if (Number(filters.min) < 0) return '最低价不能小于 0'
+  if (Number(filters.max) < 0) return '最高价不能小于 0'
+  if (filters.min !== '' && filters.max !== '' && Number(filters.min) > Number(filters.max)) {
+    return '最低价不能高于最高价，请调整其中一项'
+  }
+  return ''
+})
 const page = ref<Page<Item>>({ rows: [], total: 0, page: 1, size: 8 })
 const detail = ref<Item>()
 const extra = ref('')
@@ -188,6 +198,11 @@ let requestId = ''
 
 // 带序号防止快速切分类时，上一页的慢响应覆盖当前结果。
 async function load(n = 1) {
+  if (mode === 'market' && feed.value === 'market' && priceError.value) {
+    expanded.value = true
+    return
+  }
+  requestedPage.value = n
   const current = ++seq
   loading.value = true
   failed.value = false
@@ -248,12 +263,13 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
     browsing || typeof row === 'number' || 'itemId' in row ? await api<Item>('/items/' + id) : row
   if (version !== detailSeq) return
   const personalized = browsing && user.value && user.value.id !== item.sellerId
-  const [favorite, promos, profile, position] = await Promise.all([
+  // 名片不决定成交价。并行读取，响应慢时先展示商品和已核实的优惠。
+  const profile = personalized
+    ? api<Seller>('/community/sellers/' + item.sellerId).catch(() => undefined)
+    : undefined
+  const [favorite, promos, position] = await Promise.all([
     user.value && browsing ? api<boolean>('/favorites/' + id) : false,
     personalized ? api<Page<Offer>>('/promotions?itemId=' + id) : undefined,
-    personalized
-      ? api<Seller>('/community/sellers/' + item.sellerId).catch(() => undefined)
-      : undefined,
     personalized ? api<number>('/waiting/' + id) : 0,
     // 足迹写入失败不阻塞看商品。等待响应可避免立即切到足迹页时读到旧列表。
     personalized ? api('/me/history/' + id, 'PUT').catch(() => undefined) : undefined,
@@ -269,11 +285,15 @@ async function inspect(row: Item | Offer | number, preferred?: number) {
   }
   place.value = position
   bidAmount.value = undefined
-  seller.value = profile
+  seller.value = undefined
   saved.value = favorite
   detail.value = item
   quantity.value = 1
   requestId = newRequestId()
+  if (profile) {
+    const result = await profile
+    if (version === detailSeq && detail.value?.id === id) seller.value = result
+  }
 }
 async function toggleFavorite(id: number, remove: boolean) {
   if (!user.value) {
@@ -401,6 +421,7 @@ onMounted(() => {
         <button
           v-for="(name, key, index) in tabs"
           :class="{ active: filters.category === key }"
+          :aria-pressed="filters.category === key"
           @click="
             () => {
               filters.category = key
@@ -422,7 +443,8 @@ onMounted(() => {
           </select>
         </label>
         <button
-          :class="{ current: expanded || filters.quality || filters.min || filters.max }"
+          :aria-expanded="expanded"
+          :class="{ current: expanded || filters.quality || filters.min !== '' || filters.max !== '' }"
           @click="expanded = !expanded"
         >
           <SlidersHorizontal />筛选
@@ -430,27 +452,27 @@ onMounted(() => {
       </div>
     </div>
     <form v-if="expanded" class="row filters" @submit.prevent="load()">
-      <select aria-label="成色" v-model="filters.quality">
-        <option value="">全部成色</option>
-        <option v-for="(v, k) in qualities" :value="k">{{ v }}</option>
-      </select>
-      <input
-        v-model="filters.min"
-        type="number"
-        min="0"
-        step=".01"
-        placeholder="最低价"
-        aria-label="最低价"
-      />
-      <input
-        v-model="filters.max"
-        type="number"
-        min="0"
-        step=".01"
-        placeholder="最高价"
-        aria-label="最高价"
-      />
+      <label>成色
+        <select aria-label="成色" v-model="filters.quality">
+          <option value="">全部成色</option>
+          <option v-for="(v, k) in qualities" :value="k">{{ v }}</option>
+        </select>
+      </label>
+      <label v-for="(label, key) in priceLabels" :key="key">{{ label }}（元）
+        <input
+          v-model="filters[key]"
+          :aria-invalid="!!priceError"
+          :aria-describedby="priceError ? 'price-error' : undefined"
+          type="number"
+          inputmode="decimal"
+          min="0"
+          step=".01"
+          placeholder="不限"
+          :aria-label="label"
+        />
+      </label>
       <button class="primary">应用筛选</button><button type="button" @click="reset">重置</button>
+      <span v-if="priceError" id="price-error" class="alert" role="alert">{{ priceError }}</span>
     </form>
     <p class="muted" v-if="filters.sort === 'HOT'">按成交件数排序，未设置筛选时展示前 6 件。</p>
   </template>
@@ -472,7 +494,7 @@ onMounted(() => {
             ? '还没有浏览足迹'
             : '暂无符合条件的商品'
       "
-      @retry="reset"
+      @retry="load(requestedPage)"
       ><PackageOpen
     /></ListState>
     <div class="cards" v-else>

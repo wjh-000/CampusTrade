@@ -33,12 +33,17 @@ public class AccountController {
         this.timing = timing;
     }
 
+    // NotBlank 在不同校验器上对全角空格的判断有差异，资料必须至少包含一个非空白字符。
+    private static final String VISIBLE = "(?s).*[^\\p{javaWhitespace}\\p{Z}].*";
+
     public record Register(@NotNull @Pattern(regexp = "[a-zA-Z0-9_]{3,24}") String username,
                            @NotBlank @Size(min=8, max=64) String password,
-                           @NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus,
+                           @NotNull @Pattern(regexp=VISIBLE) @Size(max=32) String nickname,
+                           @NotNull @Pattern(regexp=VISIBLE) @Size(max=48) String campus,
                            @Size(max=64) String inviteCode) {}
     public record Login(@NotBlank @Size(max=32) String username, @NotBlank @Size(max=64) String password) {}
-    public record Profile(@NotBlank @Size(max=32) String nickname, @NotBlank @Size(max=48) String campus) {}
+    public record Profile(@NotNull @Pattern(regexp=VISIBLE) @Size(max=32) String nickname,
+                           @NotNull @Pattern(regexp=VISIBLE) @Size(max=48) String campus) {}
 
     // 只返回页面需要的公开字段，不直接序列化整组运行配置。
     @Value("${trade.invited:false}")
