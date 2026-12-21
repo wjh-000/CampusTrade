@@ -9,7 +9,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-@Profile("!prod & !preview")
+@Profile("!prod & !preview & !railway")
 @RestController
 @Tag(name = "09 模拟钱包（无真实资金）")
 @RequestMapping("/api/wallet")

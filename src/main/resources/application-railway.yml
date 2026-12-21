@@ -1,0 +1,30 @@
+# 单实例、低流量受邀演示。与 local 的演示账号、数据路径和密码隔离。
+spring:
+  datasource:
+    url: jdbc:h2:file:/data/campustrade/campus;MODE=MySQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000;CACHE_SIZE=8192
+    username: campus
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+server:
+  address: 0.0.0.0
+  forward-headers-strategy: native
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 12
+      min-spare: 2
+    max-connections: 128
+  compression:
+    enabled: true
+trade:
+  seed: false
+  redis: false
+  jwt-secret: ${JWT_SECRET}
+  admin-password: ${ADMIN_PASSWORD}

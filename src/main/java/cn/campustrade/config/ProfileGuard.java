@@ -16,14 +16,21 @@ public class ProfileGuard {
         return factory -> {
             boolean local = env.matchesProfiles("local");
             boolean mysql = env.matchesProfiles("mysql");
-            if (local == mysql) {
-                throw new IllegalStateException("请在 local 和 mysql 中选择一个运行环境，不能同时启用");
+            boolean railway = env.matchesProfiles("railway");
+            if (railway ? local || mysql : local == mysql) {
+                throw new IllegalStateException("请在 local、mysql 和 railway 中选择一个运行环境，不能同时启用");
             }
             boolean preview = env.matchesProfiles("preview");
             boolean prod = env.matchesProfiles("prod");
-            if (preview || prod) {
+            if (preview || prod || railway) {
                 String url = env.getRequiredProperty("spring.datasource.url");
                 String pool = env.getProperty("spring.datasource.hikari.jdbc-url", url);
+                // 免费版只能写入专用卷。平台未挂卷时不能静默改用临时文件。
+                if (railway && (!"/data".equals(env.getProperty("RAILWAY_VOLUME_MOUNT_PATH"))
+                        || !url.startsWith("jdbc:h2:file:/data/campustrade/campus;") || !pool.equals(url)
+                        || env.getRequiredProperty("trade.redis", Boolean.class))) {
+                    throw new IllegalStateException("railway 需要挂载 /data 持久卷并使用独立文件库");
+                }
                 if (preview && (!local || !url.startsWith("jdbc:h2:mem:") || !pool.equals(url)
                         || !"127.0.0.1".equals(env.getProperty("server.address")))) {
                     throw new IllegalStateException("preview 仅限本机内存演练");
@@ -37,7 +44,7 @@ public class ProfileGuard {
                 }
                 if (env.getProperty("springdoc.api-docs.enabled", Boolean.class, true)
                         || env.getProperty("springdoc.swagger-ui.enabled", Boolean.class, true)) {
-                    throw new IllegalStateException("prod 必须关闭接口文档");
+                    throw new IllegalStateException("试用环境必须关闭接口文档");
                 }
             }
             if (env.getRequiredProperty("trade.seed", Boolean.class)) {

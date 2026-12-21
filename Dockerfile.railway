@@ -1,0 +1,21 @@
+# 单服务免费演示。避免依赖 Railway 特定的 BuildKit 缓存 ID。
+FROM node:22-alpine AS ui
+WORKDIR /web
+COPY web/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /app
+COPY pom.xml ./
+COPY src/ src/
+COPY --from=ui /web/dist web/dist
+RUN mvn -B -ntp -DskipTests package
+
+FROM eclipse-temurin:17-jre-jammy
+WORKDIR /app
+RUN command -v setpriv && command -v mountpoint
+COPY --from=build /app/target/campus-trade.jar app.jar
+COPY ops/start-railway.sh /app/start.sh
+ENTRYPOINT ["/bin/sh", "/app/start.sh"]

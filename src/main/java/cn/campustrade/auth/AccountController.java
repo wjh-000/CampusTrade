@@ -25,7 +25,7 @@ public class AccountController {
     private final String registrationCode;
 
     public AccountController(AccountService service, AccountMapper users, OrderTiming timing, Environment env) {
-        this.pilot = env.matchesProfiles("prod", "preview");
+        this.pilot = env.matchesProfiles("prod", "preview", "railway");
         this.registrationCode = env.getProperty("REGISTRATION_CODE", "");
         this.service = service;
         this.users = users;

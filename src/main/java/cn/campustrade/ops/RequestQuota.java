@@ -24,7 +24,7 @@ public class RequestQuota implements WebMvcConfigurer, HandlerInterceptor {
 
     public RequestQuota(ObjectMapper json, Environment env) {
         this.json = json;
-        this.pilot = env.matchesProfiles("prod", "preview");
+        this.pilot = env.matchesProfiles("prod", "preview", "railway");
     }
 
     public void addInterceptors(InterceptorRegistry registry) {

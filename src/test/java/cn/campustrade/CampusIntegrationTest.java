@@ -90,12 +90,14 @@ class CampusIntegrationTest {
         assertEquals(ReadinessState.ACCEPTING_TRAFFIC, initial);
         try {
             AvailabilityChangeEvent.publish(context, ReadinessState.REFUSING_TRAFFIC);
+            mvc.perform(get("/healthz")).andExpect(status().isServiceUnavailable());
             mvc.perform(get("/readyz")).andExpect(status().isServiceUnavailable())
                     .andExpect(content().string(""));
         } finally {
             // 多个测试共享 Spring 容器，断言失败也要恢复就绪状态。
             AvailabilityChangeEvent.publish(context, initial);
         }
+        mvc.perform(get("/healthz")).andExpect(status().isOk());
         mvc.perform(get("/readyz")).andExpect(status().isNoContent())
                 .andExpect(content().string(""));
     }

@@ -43,6 +43,25 @@ class ProfileIsolationTest {
     }
 
     @Test
+    void railwayRequiresDedicatedVolumeAndDoesNotInheritLocalDemo() {
+        var free = runner.withPropertyValues("spring.profiles.active=railway",
+                "REGISTRATION_CODE=test-only-registration");
+        free.run(ctx -> assertThat(ctx).hasFailed());
+        var mounted = free.withPropertyValues("RAILWAY_VOLUME_MOUNT_PATH=/data");
+        mounted.run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            var env = ctx.getEnvironment();
+            assertThat(env.getProperty("trade.seed", Boolean.class)).isFalse();
+            assertThat(env.getProperty("trade.redis", Boolean.class)).isFalse();
+            assertThat(env.getProperty("spring.datasource.url")).startsWith("jdbc:h2:file:/data/");
+        });
+        for (String override : new String[]{"spring.datasource.url=jdbc:h2:mem:temp", "trade.seed=true",
+                "trade.redis=true", "springdoc.swagger-ui.enabled=true", "spring.profiles.active=local,railway"}) {
+            mounted.withPropertyValues(override).run(ctx -> assertThat(ctx).hasFailed());
+        }
+    }
+
+    @Test
     void defaultProfileKeepsLocalDemo() {
         runner.run(context -> {
             assertThat(context).hasNotFailed();

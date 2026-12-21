@@ -1,5 +1,7 @@
 **
 !pom.xml
+!ops/
+!ops/start-railway.sh
 !src/
 !src/**
 !web/

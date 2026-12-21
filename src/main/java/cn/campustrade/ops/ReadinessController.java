@@ -18,6 +18,13 @@ class ReadinessController {
         this.availability = availability;
     }
 
+    // 公网平台使用 200。原 Compose 探针保持 204 契约。
+    @GetMapping("/healthz")
+    ResponseEntity<Void> health() {
+        return availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC
+                ? ResponseEntity.ok().build() : ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
     @GetMapping("/readyz")
     ResponseEntity<Void> ready() {
         boolean ready = availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC;
