@@ -5,6 +5,7 @@ import { Bell, Inbox } from 'lucide-vue-next'
 import { api, date, states, money, toast, type Order, type Notice, type Page } from './api'
 import AdminUsers from './AdminUsers.vue'
 import Operations from './Operations.vue'
+import CachePanel from './CachePanel.vue'
 import ListState from './ListState.vue'
 import Timeline from './Timeline.vue'
 import Bargains from './Bargains.vue'
@@ -35,6 +36,7 @@ const tabs = admin
       '交易核对',
       '操作审计',
       '风险复核',
+      '缓存监测',
     ]
   : ['我买到的', '我卖出的', '我的议价']
 const tab = ref(0)
@@ -140,6 +142,7 @@ onMounted(() => load())
         @changed="refreshOrders"
       />
       <AdminUsers v-if="admin && !tab" :key="refresh" />
+      <CachePanel v-else-if="admin && tab === 11" :key="refresh" />
       <Operations v-else-if="admin && tab >= 8" :key="tab * 100000 + refresh" :tab="tab" />
       <Bargains
         v-else-if="!admin && tab === 2"

@@ -41,6 +41,14 @@ async function main() {
     const a = await login(browser, '管理员', 390)
     const click = async (p, label) => button(p, label).click()
 
+    if (process.env.CT_SHOTS === '1') {
+      await s.setViewportSize({ width: 1280, height: 786 })
+      await s.locator('.product').first().waitFor()
+      await s.locator('.toast').waitFor({ state: 'hidden' })
+      await s.locator('.product img.cover').evaluateAll(images => Promise.all(images.slice(0, 4).map(img => img.decode())))
+      await s.screenshot({ path: 'tmp/market-1280.png' })
+      await s.setViewportSize({ width: 1150, height: 900 })
+    }
     await b.getByLabel('搜索商品').fill('300元以内的耳机')
     await b.getByRole('button', { name: '搜索', exact: true }).click()
     await b.locator('.product').filter({ hasText: '蓝牙降噪耳机' }).waitFor()
@@ -61,6 +69,43 @@ async function main() {
     await checkWidth(a)
     await click(a, '交易核对')
     await waitText(a, '核对正常')
+    // 在一次性演示库通过真实接口产生统计，刷新面板本身不能产生新的商品查询。
+    await click(a, '缓存监测')
+    const panel = a.getByRole('region', { name: '商品缓存监测' })
+    await waitText(panel, 'Caffeine')
+    await waitText(panel, '暂无读取')
+    const rows = (await (await a.request.get(base + '/api/items')).json()).data.rows
+    for (const row of rows.slice(0, 3)) {
+      for (let i = 0; i < 5; i++) {
+        assert.equal((await a.request.get(base + '/api/items/' + row.id)).status(), 200)
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      assert.equal((await a.request.get(base + '/api/items/99999999')).status(), 404)
+      assert.equal((await a.request.get(base + '/api/items/hot')).status(), 200)
+    }
+    await click(a, '刷新统计')
+    await waitText(panel, '共 19 次读取')
+    await waitText(panel, '共 4 次读取')
+    await waitText(panel, '78.9%')
+    await waitText(panel, '75.0%')
+    if (process.env.CT_SHOTS === '1') await a.locator('.toast').waitFor({ state: 'hidden' })
+    for (const width of [320, 390, 1280]) {
+      await a.setViewportSize({ width, height: 900 })
+      await checkWidth(a)
+      if (process.env.CT_SHOTS === '1') {
+        await a.evaluate(() => window.scrollTo(0, 0))
+        await a.screenshot({ path: 'tmp/cache-' + width + '.png', fullPage: true })
+      }
+    }
+    await a.setViewportSize({ width: 390, height: 900 })
+    await panel.locator('summary').click()
+    await waitText(panel, '卖家状态仍会单独检查')
+    const updated = a.waitForResponse('**/api/admin/cache')
+    await click(a, '刷新统计')
+    assert.equal((await updated).status(), 200)
+    await waitText(panel, '共 19 次读取')
+    console.log('PASS cache panel, empty state, observed counts and 320/390/1280px')
     await click(a, '运营看板')
     await a.getByLabel('起始日期').fill('2025-10-01')
     await a.getByLabel('结束日期').fill('2025-10-05')

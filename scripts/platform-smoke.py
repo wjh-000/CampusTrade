@@ -46,6 +46,17 @@ assert form['title'] in call('/items/suggest?q='+quote(prefix))
 assert not call('/items/discover?q='+quote('100元以内平板'))['total']
 assert call('/admin/hints', admin)[0]['id'] == row['id']
 call('/admin/checks', buyer, expect=(403,))
+call('/admin/cache', expect=(401,))
+call('/admin/cache', buyer, expect=(403,))
+before = call('/admin/cache', admin)
+assert before['backend'] == 'Redis'
+detail = '/items/' + str(row['id'])
+for _ in range(2):
+    assert call(detail)['price'] == 210
+after = call('/admin/cache', admin)
+assert after['detail']['hits'] > before['detail']['hits']
+assert after['detail']['errors'] == before['detail']['errors']
+print("PASS Redis-backed detail hit, administrator-only statistics")
 for enabled in (False, True):
     call('/admin/users/batch', admin, dict(ids=[row['sellerId']], enabled=enabled))
 assert len(call('/admin/audit', admin)['rows']) >= 2

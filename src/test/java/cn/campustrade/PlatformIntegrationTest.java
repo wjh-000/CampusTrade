@@ -1,6 +1,8 @@
 package cn.campustrade;
 
 import cn.campustrade.catalog.CatalogService;
+import cn.campustrade.catalog.MarketCache;
+import org.springframework.transaction.support.TransactionTemplate;
 import cn.campustrade.mapper.*;
 import cn.campustrade.model.*;
 import cn.campustrade.order.OrderService;
@@ -100,6 +102,38 @@ class PlatformIntegrationTest {
         request(seller,get("/api/me"),401);
         assertEquals(before+2,request(admin,get("/api/admin/audit"),200).get("total").asLong());
         request(buyer,get("/api/admin/checks"),401);
+    }
+
+    @Test void cacheStatisticsAreAdminOnlyAndAggregate() throws Exception {
+        String path = "/api/admin/cache";
+        request(null, get(path), 401);
+        request(buyer, get(path), 403);
+        var start = request(admin, get(path), 200);
+        for (int i = 0; i < 2; i++) request(null, get("/api/items/" + item.id), 200);
+        var sample = request(admin, get(path), 200);
+        assertEquals("Caffeine", sample.path("backend").asText());
+        for (String counter : List.of("/detail/hits", "/detail/loads")) {
+            assertEquals(start.at(counter).asLong() + 1, sample.at(counter).asLong());
+        }
+        assertFalse(sample.toString().contains("ct:v1:"));
+        assertFalse(sample.toString().contains(item.title));
+    }
+
+    @Test void onlyCommittedEditsDropTheCachedPrice(@Autowired MarketCache cache,
+                                                     @Autowired TransactionTemplate tx) {
+        var change = new Form("台灯", "磨砂", Category.LIFE, Quality.GOOD,
+                "书店", "0", BigDecimal.TEN, 2, item.version, null);
+        cache.detail(item.id);
+        long loads = cache.snapshot().detail().loads();
+        tx.executeWithoutResult(status -> {
+            catalog.save(sellerId, item.id, change);
+            status.setRollbackOnly();
+        });
+        assertEquals(0, item.price.compareTo(cache.detail(item.id).price));
+        assertEquals(loads, cache.snapshot().detail().loads());
+        catalog.save(sellerId, item.id, change);
+        assertEquals(0, BigDecimal.TEN.compareTo(cache.detail(item.id).price));
+        assertEquals(loads + 1, cache.snapshot().detail().loads());
     }
 
     @Test void reconciliationFlagsDriftWithoutRepair() throws Exception {

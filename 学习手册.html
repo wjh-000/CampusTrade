@@ -9,7 +9,7 @@ h1{margin:0 0 24px;font-size:28px;line-height:1.45}h2{color:#244dca;font-size:21
 table{width:100%;font-size:14px;border-collapse:collapse}td,th{padding:9px;border:1px solid #dce3ed;text-align:left;vertical-align:top}th{background:#edf3ff}blockquote{margin:20px 0;padding:1px 18px;border-left:4px solid #3459ed;background:#f2f6ff}details{padding:12px 0;border-bottom:1px solid #e1e7f6}summary{cursor:pointer;font-weight:600}a{color:#2756d7}
 @media(max-width:800px){main{display:block;padding:10px}aside{position:static;padding:12px}aside a,button{display:inline-block}article{padding:18px}table{display:block;overflow:auto}td{min-width:110px}}
 @media print{aside{display:none}main{display:block}article{break-before:page;box-shadow:none}h2,summary{break-after:avoid}tr{break-inside:avoid}}
-</style></head><body><main><aside><b>CampusTrade</b><p>校园交易 · 开发与面试</p><a href="#part1">01 零基础友好项目介绍</a><a href="#part2">02 全部知识点与技巧拆解</a><a href="#part3">03 全套面试问答库</a><a href="#part4">04 面试口述稿</a><a href="#part5">05 实测记录与接口速查</a><a href="#part6">06 工程化迭代记录</a><a href="#part7">质量评估与修复验证</a>
+</style></head><body><main><aside><b>CampusTrade</b><p>校园交易 · 开发与面试</p><a href="#part1">01 零基础友好项目介绍</a><a href="#part2">02 全部知识点与技巧拆解</a><a href="#part3">03 全套面试问答库</a><a href="#part4">04 面试口述稿</a><a href="#part5">05 实测记录与接口速查</a><a href="#part6">06 工程化迭代记录</a><a href="#part7">质量评估与修复验证</a><a href="#part8">工程验证与简历项目展示</a>
 <button onclick="expand(true)">展开全部回答</button><button onclick="expand(false)">收起回答，自测</button><button onclick="expand(true);window.print()">打印 / 保存为 PDF</button>
 </aside><div><article id="part1"><h1>01 零基础友好项目介绍</h1>
 <p><a href="https://github.com/wjh-000/CampusTrade">GitHub 源码</a> · <a href="https://github.com/wjh-000/CampusTrade#%E5%BF%AB%E9%80%9F%E5%90%AF%E5%8A%A8">启动指南</a> · <a href="https://github.com/wjh-000/CampusTrade/blob/main/docs/%E8%BF%90%E8%A1%8C%E4%B8%8E%E9%83%A8%E7%BD%B2.md">运行与部署手册</a></p>
@@ -1069,6 +1069,10 @@ cd CampusTrade
 <h2>一次交易遇到断网怎么办</h2>
 <p>把注册想成先办好校园卡，再拿卡进门。账号已经办好，登录时却突然断网，页面会提醒你注册成功并保留账号。重新输入密码就能登录，避免再注册一次。原来的登录凭证失效，也可以继续逛市集。</p>
 <p>筛选时，最低价和最高价始终有文字标签。填反了会在输入框下面提示，原来的商品继续显示。列表请求失败时，点「重试」会保留分类和页码。商品页先显示已经查到的商品和优惠，卖家名片稍后补上。具体测试过程见第七章。</p>
+<h2>卖家明明改了价，为什么刷新还会看到原价？</h2>
+<p>小林把一本教材从 100 元改到 80 元。系统为常看的商品留有一份临时副本，称为缓存。如果另一个人刚好查到了 100 元，却在改价完成之后才把这份旧副本放进去，下一位同学也会看到旧价。</p>
+<p>现在，程序查询数据库前，先在缓存里留下一个短期标记。改价成功会连同标记一起清理。旧查询回来时找不到自己的标记，就放弃保存。下一次读取会取得新价。下架时的热榜、重新上架时的空结果也按相同规则处理。</p>
+<p>登录本机演示管理员，打开「管理 → 缓存监测」，可以看到哪些内容直接从缓存取得，哪些需要重新查库。页面的统计只属于正在访问的那一个应用进程。</p>
 </article><article id="part2"><h1>02 全部知识点与技巧拆解</h1>
 <p>阅读建议：先按“请求从哪里来、谁判断、写入哪里、失败如何恢复”读一遍，再拿源码对照。文中的 <code>类名.方法名</code> 可以用编辑器全局搜索定位。范围是本项目自己写的业务、前端、测试和交付脚本。框架底层、自动生成的 Maven Wrapper、锁文件中的传递依赖不逐行展开。</p>
 <h2>1. Java 17 语法和对象</h2>
@@ -3974,6 +3978,74 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <li><strong>可访问性</strong>。持久标签始终说明输入的含义。aria-invalid 标明输入有误，aria-describedby 把提示和输入框关联起来，方便读屏软件朗读。</li>
 <li><strong>P95</strong> 是一组耗时中约 95% 的请求不超过的时间。样本少时容易波动。k6 在这里主要验证并发购买、库存和失败比例，不能据此估计全校同时使用的容量。</li>
 </ul>
+<h2>84. 如何阻止过期查询写回缓存</h2>
+<table>
+<thead>
+<tr>
+<th>概念或 API</th>
+<th>在 CampusTrade 中的作用</th>
+<th>为什么需要它</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cache Aside，旁路缓存</td>
+<td>先读临时副本，未命中时再加载数据库</td>
+<td>详情查询无需每次读取商品和照片，但结算仍按数据库核价</td>
+</tr>
+<tr>
+<td>afterCommit，事务提交回调</td>
+<td>卖家改价、下架或订单改变库存后删除详情和热榜</td>
+<td>如果事务回滚，已缓存的旧值仍正确</td>
+</tr>
+<tr>
+<td>UUID，唯一编号</td>
+<td>一次加载拥有一个不同的标记</td>
+<td>旧查询不能冒充下一轮加载者</td>
+</tr>
+<tr>
+<td>TTL，自动过期时间</td>
+<td>加载标记 10 秒，空值 20 秒，详情 300–330 秒，热榜 60–90 秒</td>
+<td>防止异常退出后长期占用，也分散大批同时失效的时间</td>
+</tr>
+<tr>
+<td>Caffeine 的 putIfAbsent 和 replace</td>
+<td>仅在键为空时占位，完成时比较旧标记再替换</td>
+<td>读到标记与写入之间不能让其他请求插入修改</td>
+</tr>
+<tr>
+<td>Redis Lua 脚本</td>
+<td>让 Redis 在服务端一次完成标记比较和写入</td>
+<td>独立的 GET 和 SET 之间仍有被删除的机会</td>
+</tr>
+<tr>
+<td>synchronized 与分组锁</td>
+<td>用 64 把锁合并同进程的冷读取，先读缓存再进入同步区</td>
+<td>热门商品减少重复加载。哈希相同的其他商品也可能短暂排队</td>
+</tr>
+<tr>
+<td>LongAdder，分散计数器</td>
+<td>只给详情和热榜两类请求计数，管理员读取汇总</td>
+<td>热点请求减少竞争，避免按商品编号建立无限多条统计。并发时各计数的快照可能有细微差异</td>
+</tr>
+<tr>
+<td>CountDownLatch，线程等待信号</td>
+<td>先停住已取得旧数据的读线程，执行改价回调后再放行</td>
+<td>用固定顺序复现时序错误，减少靠休眠碰运气的测试</td>
+</tr>
+<tr>
+<td>CyclicBarrier，并发起跑线</td>
+<td>32 个读线程到齐后再一起执行</td>
+<td>同时验证返回内容和实际加载次数</td>
+</tr>
+<tr>
+<td>JaCoCo，测试覆盖率工具</td>
+<td>Maven verify 输出执行到的源代码行</td>
+<td>说明测试覆盖了哪些实现，具体结果仍要靠断言核对</td>
+</tr>
+</tbody>
+</table>
+<p><strong>读懂监测页</strong>。总读取次数是内容命中、空值命中和回源查询三者之和。回源指尝试重新加载商品或榜单，包含缓存不可用时的查询。拦截过期回填和缓存读写异常是额外的事件计数，不能再次加到分母。清理失败按事件计，重试任务按商品去重。</p>
 </article><article id="part3"><h1>03 全套面试问答库</h1>
 <p>共 284 题。练习时先用自己的话回答，再展开参考口述。每题先讲结论，再举本项目的证据，最后说明适用范围。只有复现、理解后才把相应经历写进个人简历。</p>
 <h2>基础必问 · 项目和设计</h2>
@@ -4333,6 +4405,13 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 </details><details><summary>308. 为什么商品页等了很久？如何证明改动有效？</summary><p>我给卖家名片单独加了 1.2 秒延迟，发现详情也跟着慢。现在优惠和收藏状态查好就可以展示详情，名片等返回再补。追问切换商品怎么办，我会让第一张名片故意晚到，验证它不能覆盖第二个商品。代码同时比较请求序号和当前商品编号。</p>
 </details><details><summary>309. 单元测试通过了，为什么还要测浏览器？</summary><p>接口可以正确拒绝填反的价格，但前端可能把用户原来的列表换成报错页。我用浏览器检查输入错误时不发请求，原列表还在，修正后才发请求。追问手机显示，我用三种宽度和长文本检查溢出，也会说明浏览器模拟还覆盖不了真机软键盘与微信内置浏览器。</p>
 </details><details><summary>310. 压测只有一个成功订单，是不是其他请求都失败了？</summary><p>要看商品库存。抢最后一件时，只有一个请求能扣到库存，其余人得到业务冲突才是正确结果。我还核对最终库存、重复提交和两个人同时取消后是否只补回一次。追问能支撑多少人时，我会展示并发规模、P95 和测试库类型，并明确没有做公网容量测试。</p>
+</details><details><summary>311. 事务提交后删了缓存，为什么还会读到旧价？</summary><p>我让读请求先拿到 100 元，暂停写缓存。另一个事务把价格改到 80 元，提交并清理缓存，然后放行旧请求。原版把 100 元重新写了进去。现在先写一个有时限的加载标记，提交时删除同一个键，旧查询回来必须还能匹配自己的标记才允许回填。</p>
+</details><details><summary>312. 追加追问，为什么需要原子比较？直接先 GET 再 SET 行吗？</summary><p>分开发命令，验证通过之后到真正写入之前，卖家的提交仍可能插进来。我在本地用条件替换，在 Redis 里用一段 Lua 完成比较和写入。两个操作之间不会被另一个客户端的删除命令打断。</p>
+</details><details><summary>313. 追加追问，你实现了强一致性吗？</summary><p>没有。已经发出去的读请求可能拿到之前的快照。数据库提交和缓存删除也是两个动作，中间有时间差。清理失败会按商品放入本机重试集合，缓存另有过期时间。结算依然在数据库事务里检查上架状态、库存和预期价格。对多实例部署，还要考虑持久化清理任务和更新期间的新旧代码共存。</p>
+</details><details><summary>314. 32 个请求只有一次回源，是不是只查了一次数据库？</summary><p>我统计的是商品详情加载动作。32 个本机请求同时读取同一商品，测到 1 次详情加载和 31 次内容命中。一次加载可能包含图片查询，并且每个请求仍要核验卖家状态。这个数字不能当作 SQL 总量、线上命中率或吞吐量。如果换成多个进程，本地锁也无法保证全局只查一次。</p>
+</details><details><summary>315. 如果 Redis 故障或进程执行一半退出怎么办？</summary><p>读取异常就查数据库。正常查到数据但缓存写入失败，应当把已经查到的结果返回。数据库本身抛错则向上报告，不能把失败缓存成商品不存在。标记 10 秒后自动过期。事务提交后的缓存清理失败，后台每 5 秒尝试处理至多 100 个待清理商品，进程重启会丢失内存中的重试记录。</p>
+</details><details><summary>316. 追加追问，怎么证明这个并发问题确实修好了？</summary><p>我用两个线程信号固定旧读、提交、慢读恢复的顺序。旧版三个测试都失败，修复后三个都通过。另用真实数据库事务测试回滚时不会清缓存。Redis 专项使用两个独立缓存对象连接同一个临时 Redis，覆盖旧读迟到、新读先写入的情况。</p>
+</details><details><summary>317. 为什么监测页只允许管理员访问？</summary><p>普通买家不需要了解系统的运行状态。我在管理路由统一做身份与角色校验，测试了游客 401、普通用户 403 和管理员 200。返回的是当前实例的聚合计数，不包含账号、商品键和连接信息。刷新统计本身也不应该增加商品读取次数。</p>
 </details></article><article id="part4"><h1>04 面试口述稿</h1>
 <p>建议按每分钟约 220–260 个汉字练习。小标题不用读，时间随语速调整。以下是可练习的项目讲解，投递时请根据自己的实现、修改和验证经历调整第一人称表述。</p>
 <h2>1 分钟 · 第十二阶段快速介绍</h2>
@@ -4439,6 +4518,17 @@ SELECT id FROM trade_order WHERE buyer_id = ? ORDER BY id DESC LIMIT 2 OFFSET 2;
 <p>浏览器层面，我遇到一个很容易漏掉的场景。新用户注册成功，紧接着自动登录请求断网，页面却还在注册表单。用户再点一次就会碰到重复账号。我把这两步分开，确认注册成功后切换到登录界面。测试里我只让登录断开一次，重新输入密码后核对注册请求始终只有一次。列表重试也一样，用户看的是第二页，就应该继续读第二页。</p>
 <p>性能方面，我单独给卖家名片增加 1.2 秒延迟，发现它拖慢了商品展示。商品价格和可选优惠需要核实，名片可以等一等。我修改了等待顺序，又用两个商品快速切换，确认先打开的页面不会把名片写到另一个商品上。这个实验能说明页面对慢请求更有韧性，不能用来承诺所有人的网络速度。</p>
 <p>最后，八个人抢最后一件只能成功一次，买卖双方同时取消也只应该补回一件。我既看响应，也查最终库存和订单数量。接下来我会补真机浏览器的输入体验测试，用接近真实规模的数据在独立环境做更长时间的性能测试。</p>
+<h2>Java 后端实习面试</h2>
+<h3>1 分钟</h3>
+<p>我做的 CampusTrade 是一个校园二手交易平台，支持发布闲置、议价、预订和面交。后端用 Java 17 和 Spring Boot，重点解决两件事。</p>
+<p>第一件是最后一件商品不能卖给两个人。我用数据库事务和带库存条件的更新扣库存，用买家编号加请求号识别重复提交。在隔离库里，8 个买家同时抢 1 件，只有 1 单成功。</p>
+<p>第二件是卖家改价后不能让慢查询把旧价重新写回缓存。我用线程信号稳定复现了这个问题，再用带期限的标记控制回填。现在能演示改价、下架和重新上架三个场景，还能从管理员面板检查缓存命中和回源次数。</p>
+<h3>3 分钟</h3>
+<p>我用 CampusTrade 模拟了同学之间出售闲置的过程。卖家发布商品，买家可以私聊和议价，下单后锁定库存，双方线下面交再确认。项目按业务划分模块，用一个 Spring Boot 应用部署，便于在订单、库存和通知之间使用同一个事务。Docker 环境使用 MySQL 和 Redis，轻量展示站使用 H2 和进程内缓存。</p>
+<p>我重点处理了两类很容易混淆的并发问题。第一类是很多人抢同一件商品。下单时会锁定商品，再用包含价格、上架状态和剩余数量的条件更新库存，扣减成功才继续创建订单。第二类是同一个人重复点击。这里我先锁定买家，在同一事务里按买家编号和请求号查单。如果订单内容相同就返回原订单，内容变了就提示冲突，数据库还有联合唯一约束。验证时，8 人抢 1 件只有 1 个赢家，同一买家重复发 8 次也只有 1 张订单。两边同时取消只回补 1 件。</p>
+<p>另一个让我印象深的是旧价格问题。比如读线程从数据库拿到了 100 元，但还没来得及写缓存。卖家这时把价格改到 80 元，事务提交后删除缓存。读线程随后恢复，又把 100 元存了进去。这个错误用普通顺序测试很难看见。我在测试里先停住旧查询，再触发删除，最后放行旧查询。这样既能复现旧价格，也能复现下架商品重返热榜和旧空值遮住新品。</p>
+<p>我的修复是先写一个 10 秒有效的唯一标记。查询结束后，只有这个标记仍存在且属于本次查询，才能写入。本机用 Caffeine 的条件替换，Redis 中用 Lua 做原子判断。旧请求有可能得到旧快照，但不能把它重新留给后来的访客。成交时仍然用数据库校验真实价格和库存。</p>
+<p>为了让效果可以验证，我加了管理员监测页。在本机做 32 个并发详情请求，看到 1 次商品加载和 31 次内容命中。这里仍然有卖家状态的独立查询。我会把这些数字限定在具体的本机测试条件下。下一步如果要多实例运行，我会优先解决缓存清理重试记录的持久化问题。</p>
 </article><article id="part5"><h1>05 实测记录与接口速查</h1>
 <h2>第七至第十阶段 · 验收指南</h2>
 <p>默认演示访问 <a href="http://127.0.0.1:18093/">新版市集</a>，点击登录页的买家、卖家、管理员。使用不同窗口。先测试搜索，再发布测试商品，最后操作测试账号。启动与自动测试命令见运行与部署手册。</p>
@@ -7452,6 +7542,14 @@ git ls-remote origin refs/heads/main
 <li>输入 <code>python scripts/preview.py --test</code> 单独验证受邀试用模式。公网免邀请码的容器模式由 scripts/verify-railway.py 检查。测试脚本不接受公网地址。</li>
 </ol>
 <p>手工检查时可以把最低价填为 300、最高价填为 200，应该看到两个价格框的提示和原来的商品。把最低价改成 0，再点「应用筛选」，提示消失。详细结果和限制见第七章。</p>
+<h2>缓存一致性与可观测性验收</h2>
+<ul>
+<li>本地命令 <code>python scripts/qa.py smoke cache</code>。若只在 target 目录有构建包，加上 <code>--jar target/campus-trade.jar</code>。每组自动使用全新内存库和随机本机端口。</li>
+<li><code>GET /api/admin/cache</code> 返回当前进程的缓存类型、启动时间、采样时间、详情和热榜的独立计数及清理补偿状态。游客返回 401，普通用户返回 403。查询不触发商品加载。</li>
+<li>指定回归用例运行 <code>./mvnw &quot;-Dtest=CacheRaceTest,MarketCacheTest,PlatformIntegrationTest&quot; verify</code>。Windows 下使用 <code>.\mvnw.cmd</code>。再运行 <code>python scripts/cache_report.py</code> 查看测试结果与两个源文件的覆盖率。</li>
+<li>Redis 测试单独执行，避免连接开发库。准备仅映射到本机的一次性 Redis 7 空实例，指定环境变量 CT_TEST_REDIS_PORT 后，执行 <code>./mvnw &quot;-Dtest=CacheRaceTest,MarketCacheTest,MarketRedisIT&quot; verify</code>，接着运行 <code>python scripts/cache_report.py --redis</code>。测试要求 15 号库为空。仓库的 Actions 会自动创建临时实例，直接查看 cache 作业即可。</li>
+<li>打开「管理 → 缓存监测」验证页面。无访问时显示「暂无读取」，产生访问后刷新。浏览器脚本 phase-ten 在 320、390、1280 像素宽度核对面板和计数。详情 19 次读取中，12 次内容命中、3 次空值命中、4 次回源，显示 78.9%。热榜读取 4 次且回源 1 次，显示 75.0%。</li>
+</ul>
 </article><article id="part6"><h1>06 工程化迭代记录</h1>
 <h2>首版已交付</h2>
 <p>版本 1.0.0，包含七个业务模块、预编译包、运行说明、前端、后端、数据库脚本、测试、Docker 部署文件和四份学习材料。基线的测试与已知限制见第 05 章。后续记录以这里最新的轮次为准。</p>
@@ -8618,6 +8716,13 @@ examples = {
 <li>AccountController、AccountService、Errors 统一资料和密码校验提示。DiscoverySearch 调用 CatalogService 的价格检查，不改表结构、库存事务和管理员权限。</li>
 <li>详见第七章、知识点 83、面试题 306–310 和两版质量验证口述稿。</li>
 </ul>
+<h2>简历项目改进 · 从复现错误到线上验证</h2>
+<ol>
+<li><strong>复现问题</strong>。以 e876417 为对照版本。CacheRaceTest 在原实现中复现慢查询覆盖新价、热榜回填已下架商品、空值隐藏重上架商品。</li>
+<li><strong>修改实现</strong>。MarketCache 和 MarketStore 通过单键加载标记及条件替换控制回填，保留事务提交后失效、失败重试和结算时的数据库检查。没有改变表结构。</li>
+<li><strong>观察运行状态</strong>。CatalogController 增加管理接口，Board 和 CachePanel 增加独立面板。新增本机并发验证脚本、两个缓存对象共享 Redis 的测试和自动验收摘要。</li>
+<li><strong>交付材料</strong>。仓库首页重排为可运行的实验、架构和源码入口。第八章给出简历写法与现场演示，知识点 84、面试题 311–317、两版口述稿同步更新。</li>
+</ol>
 </article><article id="part7"><h1>质量评估与修复验证</h1>
 <h2>先看结论</h2>
 <p>本轮以 2e06b7f 为对照版本。原有交易检查与六组界面流程均通过，但在模拟登录失效、断网、输入边界和慢请求时，新增检查中有 8 项未达到预期。修复后 13 项专项检查均通过，其中还包括公开读取重试与旧名片迟到两项保护性测试。</p>
@@ -8765,4 +8870,108 @@ examples = {
 <h2>复测入口与限制</h2>
 <p>按第五章「七项质量回归」准备环境。只查交易可运行 <code>python scripts/qa.py smoke</code>，只查异常和页面可运行 <code>python scripts/qa.py quality</code>。运行 <code>python scripts/qa.py load</code> 测首次并发，运行 <code>python scripts/qa.py warm</code> 测预热后并发，每组都会启动新库。</p>
 <p>公网仅做少量只读检查。未在真实用户库注册、写入订单或压测。未覆盖 iOS Safari、微信内置浏览器、实体手机的软键盘与摄像头、长时间高并发和跨地区弱网。二维码检查采用浏览器截图再识别，不能代表手机相机对焦。上线后的优先事项是用真机从扫码走到下单，并在独立的近真实规模数据库上做持续压测。</p>
+</article><article id="part8"><h1>工程验证与简历项目展示</h1>
+<h2>简历可用版本</h2>
+<p><strong>CampusTrade 校园二手交易平台　Java 后端项目</strong></p>
+<p>Java 17、Spring Boot 3、MyBatis-Plus、MySQL、Redis、Spring Security、Vue 3、Docker</p>
+<ul>
+<li>实现闲置发布、议价、预订、超时释放库存和线下面交。通过事务、条件更新和买家维度的请求去重处理并发下单，隔离测试中 8 人抢 1 件仅 1 单成功，8 次相同请求只生成 1 张订单。</li>
+<li>用线程同步复现改价后的旧值回填，通过 Caffeine 条件替换与 Redis Lua 原子校验加载标记，修复改价、热榜下架和重新上架三个时序问题。</li>
+<li>开发管理员缓存监测页与自动化测试。在单实例 H2 和 Caffeine 环境中，32 个并发请求读取同一商品，详情加载 1 次、内容命中 31 次，卖家状态另行校验。</li>
+</ul>
+<p>投递时按实际参与范围和能够解释的实现取舍。建议保留订单与缓存两条，准备一个现场演示。不要据此宣称线上用户量、生产吞吐量或全站缓存命中率。免费展示环境使用 H2 和 Caffeine，Docker 环境才使用 MySQL 与 Redis。钱包是模拟流程。</p>
+<h2>五分钟演示路线</h2>
+<table>
+<thead>
+<tr>
+<th>时间</th>
+<th>现场操作</th>
+<th>应当说明的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第 1 分钟</td>
+<td>展示市集，选择耳机，进入私聊和下单页</td>
+<td>交易包含预订、接单、面交和确认，库存由服务端控制</td>
+</tr>
+<tr>
+<td>第 2 分钟</td>
+<td>在已构建的项目根目录运行 <code>python scripts/qa.py smoke cache</code></td>
+<td>测试自动启动两套独立演示库，不连接原有数据</td>
+</tr>
+<tr>
+<td>第 3 分钟</td>
+<td>查看 smoke 输出，再打开 OrderService 和 ItemMapper</td>
+<td>不同买家竞争库存，同一买家使用相同请求号重试。这两个问题有不同的保护措施</td>
+</tr>
+<tr>
+<td>第 4 分钟</td>
+<td>展示 CacheRaceTest 和 MarketStore</td>
+<td>暂停旧读、提交改价、恢复旧读。只有加载标记仍匹配才可保存</td>
+</tr>
+<tr>
+<td>第 5 分钟</td>
+<td>展示 cache 输出和管理页，打开仓库 Actions 对应提交</td>
+<td>本地脚本与正在浏览的站点属于不同进程。管理页只显示自身累计数据，Redis 脚本由临时容器检验</td>
+</tr>
+</tbody>
+</table>
+<p>如果要在面板上看到数字变化，打开同一本机站点的两个窗口，一个登录管理员并进入「缓存监测」，另一个重复查看同一商品。回到管理员窗口点击「刷新统计」。还可以在卖家窗口改价，再观察下一次读取增加的回源次数。</p>
+<h2>可以复核的证据</h2>
+<table>
+<thead>
+<tr>
+<th>证据</th>
+<th>操作和范围</th>
+<th>本轮记录</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>旧版与新版同一组回归</td>
+<td>CacheRaceTest 的三个测试保持相同的断言。使用模拟商品查询和可控的事务提交回调</td>
+<td>旧版 3 项失败，改后 3 项通过。旧版改价实验期待 80 元、实际 100 元</td>
+</tr>
+<tr>
+<td>实际事务</td>
+<td>PlatformIntegrationTest 对真实 H2 事务分别提交和回滚</td>
+<td>回滚后继续命中，提交后重新查询新价格</td>
+</tr>
+<tr>
+<td>Java 全量回归</td>
+<td>Maven clean verify，本机 JDK 24，目标 Java 17</td>
+<td>292 项通过，0 失败、0 错误、0 跳过。Redis 专项由 CI 单独执行</td>
+</tr>
+<tr>
+<td>源码行覆盖率</td>
+<td>JaCoCo 统计本机 verify 的可执行行</td>
+<td>MarketCache.java 为 88/95，MarketStore.java 为 20/24，仅表示两个文件</td>
+</tr>
+<tr>
+<td>HTTP 并发</td>
+<td>隔离演示库，用 32 个线程同时读取同一商品</td>
+<td>32 次均返回正确价格，商品详情回源 1 次、命中 31 次</td>
+</tr>
+<tr>
+<td>权限与界面</td>
+<td>测试管理接口及小屏、桌面显示</td>
+<td>游客 401、普通账号 403、管理员 200。三种宽度的监测页均无整页横向溢出</td>
+</tr>
+<tr>
+<td>业务压力检查</td>
+<td>k6 本机短测，4 个虚拟用户各 10 次迭代</td>
+<td>121 项检查通过，133 个请求无意外失败，秒杀限额 1 份仅 1 人成功</td>
+</tr>
+</tbody>
+</table>
+<h2>面试时可直接打开的文件</h2>
+<ul>
+<li>交易规则看 <code>src/main/java/cn/campustrade/order/OrderService.java</code>、<code>mapper/ItemMapper.java</code> 与 <code>order/OrderPolicy.java</code>。</li>
+<li>缓存读取、提交后清理和补偿看 <code>catalog/MarketCache.java</code>。本地与 Redis 的原子操作看 <code>catalog/MarketStore.java</code>。</li>
+<li>固定时序看 <code>src/test/java/cn/campustrade/catalog/CacheRaceTest.java</code>。真实 Redis 用例看同目录的 <code>MarketRedisIT.java</code>。HTTP 复现看 <code>scripts/cache_smoke.py</code>。</li>
+<li>面板在 <code>web/src/CachePanel.vue</code>。查看仓库当前提交的 Actions 记录，确认与所演示版本对应的各项状态。</li>
+</ul>
+<h2>应当主动说明的限制</h2>
+<p>加载标记解决的是失效以后旧查询再次写入的问题。一次已经开始的请求仍可能拿到旧快照。Redis 读取失败会直接走数据库，删除失败则使用有界的本机重试任务，服务重启时该任务可能丢失，最终仍有缓存过期时间。多个应用实例同时未命中时可能各自查库，只有标记持有者能成功回填。后续若需扩展多实例，可先做持久化的失效重试和多实例压测。</p>
 </article></div></main><script>function expand(value){document.querySelectorAll('details').forEach(x=>x.open=value)}</script></body></html>

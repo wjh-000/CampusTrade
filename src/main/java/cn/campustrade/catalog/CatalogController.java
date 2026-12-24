@@ -82,6 +82,12 @@ public class CatalogController {
         return Api.ok(service.search(q, category, quality, min, max, sort, page, size, null, false));
     }
 
+    @Operation(summary = "管理员查看当前应用实例的商品缓存统计",
+            description = "按商品详情和热榜分别累计正常命中、空值命中、回源次数、被拒绝的回填和缓存读写错误。"
+                    + "统计随进程重启清零。回源次数按加载动作计算，不等于 SQL 数。")
+    @GetMapping("/admin/cache")
+    public Api<MarketCache.Snapshot> cacheStats() { return Api.ok(cache.snapshot()); }
+
     @GetMapping("/items/hot")
     public Api<List<Item>> hot() { return Api.ok(cache.hot()); }
 

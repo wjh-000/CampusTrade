@@ -6,6 +6,33 @@ on:
 permissions:
   contents: read
 jobs:
+  cache:
+    name: Java 17 / Redis 7 cache consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Prove invalidation, concurrent reads and real Redis Lua semantics
+        env:
+          CT_TEST_REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+        run: mvn -B -ntp -Dtest=CacheRaceTest,MarketCacheTest,MarketRedisIT verify
+      - name: Summarize test evidence and cache line coverage
+        run: python3 scripts/cache_report.py --redis >> "$GITHUB_STEP_SUMMARY"
   free:
     runs-on: ubuntu-latest
     timeout-minutes: 20

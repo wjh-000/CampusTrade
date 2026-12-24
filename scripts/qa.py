@@ -14,7 +14,7 @@ from share import java_binary
 
 ROOT = Path(__file__).resolve().parents[1]
 BROWSER = ("phase-one", "phase-two", "phase-three", "phase-four", "phase-six", "phase-ten", "quality")
-SUITES = ("smoke", *BROWSER, "load", "warm")
+SUITES = ("smoke", "cache", *BROWSER, "load", "warm")
 
 
 def check(name, jar):
@@ -26,6 +26,8 @@ def check(name, jar):
     env.update(CT_PORT=port, NO_PROXY="localhost,127.0.0.1", JWT_SECRET=secrets.token_hex(32))
     if name in BROWSER:
         cmd = ["node", "scripts/" + name + ".cjs", port]
+    elif name == "cache":
+        cmd = [sys.executable, "-X", "utf8", "scripts/cache_smoke.py", port]
     elif name in ("load", "warm"):
         cmd = [env.get("K6_BIN", "k6"), "run", "-q", "--no-usage-report", "scripts/load.js"]
     else:
